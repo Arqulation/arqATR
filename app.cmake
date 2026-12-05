@@ -19,13 +19,13 @@ set(APP_WINDOW 320 240)
 set(APP_EXTENSIONS a26 bin a52 a78 lnx lyx o bll atr atx xfd car rom xex cas zip 7z)
 set(APP_ARCHIVED a26 bin a52 a78 lnx lyx o bll atr atx xfd car rom xex cas)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
-# found by in the Games folder (its key and these, any case).
+# found by in the Games folder (its key and these, any case). The keys are ROCKNIX's and ES-DE's folders.
 set(APP_SYSTEMS atari2600 atari5200 atari7800 atarilynx atari800)
 set(APP_SYSTEM_atari2600 "Atari 2600" a2600 2600 "atari 2600" vcs)
 set(APP_SYSTEM_atari5200 "Atari 5200" a5200 5200 "atari 5200")
 set(APP_SYSTEM_atari7800 "Atari 7800" a7800 7800 "atari 7800")
 set(APP_SYSTEM_atarilynx "Atari Lynx" lynx "atari lynx")
-set(APP_SYSTEM_atari800 "Atari 8-bit" atari8bit atarixl atarixe "atari 8-bit" "atari 800")
+set(APP_SYSTEM_atari800 "Atari 8-bit" atari8bit atarixl atarixe xegs "atari 8-bit" "atari 800" "atari xe")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. APP_BUTTON_NAMES names them in the menus,
 # and APP_BUTTON_ORDER lists them by libretro's numbers. What each does differs by console (Fire is
