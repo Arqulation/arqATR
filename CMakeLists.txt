@@ -44,3 +44,11 @@ add_library(arq_atr_libretro SHARED libretro/libretro.c)
 target_link_libraries(arq_atr_libretro arq_atr arqulators-libretro)
 set_target_properties(arq_atr_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
 target_link_options(arq_atr_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+
+# arq_atr, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
+option(ARQ_ATR_APP "Build arq_atr, the standalone SDL2 app" OFF)
+if(ARQ_ATR_APP)
+	arqulators_app(arq_atr-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
+		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		LIBS arq_atr arqulators-libretro)
+endif()
