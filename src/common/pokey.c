@@ -248,7 +248,7 @@ uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
 		return p->allpot;
 	case 9:
 		return p->kbcode;
-	case 10:
+	case 10: {
 		// RANDOM: the generator's bits inverted; in init mode ones fill it from the top a cycle
 		// at a time, from two cycles in
 		uint8_t fill = 0;
@@ -259,6 +259,7 @@ uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
 			fill = (uint8_t) (0xFFE00 >> p->shutOff);
 		}
 		return (uint8_t) ~(p->audctl & AUDCTL_POLY9 ? p->poly9 : p->poly17 >> 8) | fill;
+	}
 	case 13:
 		return p->serin;
 	case 14:
