@@ -11,6 +11,9 @@
 // 1 << 15.
 static int16_t kernel[BLIP_PHASES + 1][BLIP_TAPS];
 static bool kernelMade;
+// Whether a tap's change from one phase to the next always fits 16 bits (it does, by far): what
+// the 16-bit multiplies below need
+static bool kernelNarrow;
 
 static void makeKernel(void) {
 	enum { OVER = 32 };
@@ -43,8 +46,71 @@ static void makeKernel(void) {
 		// Exactly unit gain, so a step ends at exactly its height
 		kernel[phase][largest] += 32768 - rounded;
 	}
+	kernelNarrow = true;
+	for (int phase = 0; phase < BLIP_PHASES; phase++) {
+		for (int tap = 0; tap < BLIP_TAPS; tap++) {
+			int change = kernel[phase + 1][tap] - kernel[phase][tap];
+			kernelNarrow &= change >= -32768 && change <= 32767;
+		}
+	}
 	kernelMade = true;
 }
+
+// A step's taps into both channels: each tap is k0's, moved between/256 of the way to k1's, times
+// the step's height. On x86-64 SSE2's 16-bit multiply-adds do it, for heights that fit 16 bits,
+// with the plain loop's sums exactly. (AVX2 measured no faster over 16 taps, and on AArch64 the
+// compiler's own NEON code for the plain loop beat hand-written NEON.)
+static void tapsPlain(int32_t* l, int32_t* r, const int16_t* k0, const int16_t* k1, int between, int left, int right) {
+	for (int tap = 0; tap < BLIP_TAPS; tap++) {
+		int32_t weight = k0[tap] + (((k1[tap] - k0[tap]) * between) >> 8);
+		l[tap] += left * weight;
+		r[tap] += right * weight;
+	}
+}
+
+static inline bool narrow(int left, int right) {
+	return kernelNarrow && left >= -32768 && left <= 32767 && right >= -32768 && right <= 32767;
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
+#include <emmintrin.h>
+
+// Four taps a time. A multiply-add of 16-bit pairs gives (k1 - k0) * between + k0 * 256, which is
+// the weight after the shift; another, with the height beside a zero, gives weight * height.
+static void tapsSse2(int32_t* l, int32_t* r, const int16_t* k0, const int16_t* k1, int between, int left, int right) {
+	__m128i mul = _mm_set1_epi32(256 << 16 | between);
+	__m128i lv = _mm_set1_epi32(left & 0xFFFF), rv = _mm_set1_epi32(right & 0xFFFF);
+	for (int tap = 0; tap < BLIP_TAPS; tap += 8) {
+		__m128i a = _mm_loadu_si128((const __m128i*) (k0 + tap));
+		__m128i d = _mm_sub_epi16(_mm_loadu_si128((const __m128i*) (k1 + tap)), a);
+		__m128i weight[2] = {
+			_mm_srai_epi32(_mm_madd_epi16(_mm_unpacklo_epi16(d, a), mul), 8),
+			_mm_srai_epi32(_mm_madd_epi16(_mm_unpackhi_epi16(d, a), mul), 8),
+		};
+		for (int half = 0; half < 2; half++) {
+			__m128i* lp = (__m128i*) (l + tap + half * 4);
+			__m128i* rp = (__m128i*) (r + tap + half * 4);
+			_mm_storeu_si128(lp, _mm_add_epi32(_mm_loadu_si128(lp), _mm_madd_epi16(weight[half], lv)));
+			_mm_storeu_si128(rp, _mm_add_epi32(_mm_loadu_si128(rp), _mm_madd_epi16(weight[half], rv)));
+		}
+	}
+}
+
+static inline void taps(int32_t* l, int32_t* r, const int16_t* k0, const int16_t* k1, int between, int left, int right) {
+	if (narrow(left, right)) {
+		tapsSse2(l, r, k0, k1, between, left, right);
+	} else {
+		tapsPlain(l, r, k0, k1, between, left, right);
+	}
+}
+
+#else
+
+static inline void taps(int32_t* l, int32_t* r, const int16_t* k0, const int16_t* k1, int between, int left, int right) {
+	tapsPlain(l, r, k0, k1, between, left, right);
+}
+
+#endif
 
 void blipInit(struct Blip* b, double clockRate, double sampleRate) {
 	if (!kernelMade) {
@@ -80,15 +146,7 @@ void blipDelta2(struct Blip* b, uint32_t clock, int left, int right) {
 	uint32_t fraction = (uint32_t) at;
 	int phase = fraction >> (32 - 6);
 	int between = (fraction >> (32 - 6 - 8)) & 0xFF;
-	const int16_t* k0 = kernel[phase];
-	const int16_t* k1 = kernel[phase + 1];
-	int32_t* l = &b->buffer[0][sample];
-	int32_t* r = &b->buffer[1][sample];
-	for (int tap = 0; tap < BLIP_TAPS; tap++) {
-		int32_t weight = k0[tap] + (((k1[tap] - k0[tap]) * between) >> 8);
-		l[tap] += left * weight;
-		r[tap] += right * weight;
-	}
+	taps(&b->buffer[0][sample], &b->buffer[1][sample], kernel[phase], kernel[phase + 1], between, left, right);
 }
 
 void blipEnd(struct Blip* b, uint32_t clocks) {
