@@ -3,12 +3,18 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pokey.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 enum { AUDCTL_POLY9 = 0x80, AUDCTL_CH1_FAST = 0x40, AUDCTL_CH3_FAST = 0x20, AUDCTL_JOIN_12 = 0x10,
 	AUDCTL_JOIN_34 = 0x08, AUDCTL_HP1 = 0x04, AUDCTL_HP2 = 0x02, AUDCTL_15KHZ = 0x01 };
 
+static bool polyTables(void);
+
 void pokeyReset(struct Pokey* p) {
+	if (!polyTables()) {
+		abort();
+	}
 	uint8_t pot[8];
 	memcpy(pot, p->pot, sizeof(pot));
 	memset(p, 0, sizeof(*p));
@@ -110,18 +116,92 @@ static bool counting(const struct Pokey* p, int i) {
 	return !joinedHigh && !(i >= 2 && (p->skctl & 0x10));
 }
 
+// The generators' sequences, each state's place in its own, for jumping a generator on by many
+// steps: all four have every state in one cycle but the one they stick at (all ones for the 9- and
+// 17-bit ones, which are XNOR; zero for the 4- and 5-bit ones)
+enum { POLY17 = (1 << 17) - 1, POLY9 = (1 << 9) - 1, POLY5 = 31, POLY4 = 15, STUCK = 0xFFFFFFFF };
+
+static uint32_t* poly17Seq;
+static uint32_t* poly17At;
+static uint32_t poly9Seq[POLY9], poly9At[512], poly5Seq[POLY5], poly5At[32], poly4Seq[POLY4], poly4At[16];
+
+static uint32_t step17(uint32_t v) {
+	return (v >> 1) + (~((v << 16) ^ (v << 11)) & 0x10000);
+}
+
+static uint32_t step9(uint32_t v) {
+	return (v >> 1) + (~((v << 8) ^ (v << 3)) & 0x100);
+}
+
+static uint32_t step5(uint32_t v) {
+	return v >> 1 | ((v ^ v >> 2) & 1) << 4;
+}
+
+static uint32_t step4(uint32_t v) {
+	return v >> 1 | ((v ^ v >> 1) & 1) << 3;
+}
+
+static void polyTable(uint32_t (*step)(uint32_t), uint32_t start, uint32_t period, uint32_t* seq, uint32_t* at, uint32_t states) {
+	for (uint32_t i = 0; i < states; i++) {
+		at[i] = STUCK;
+	}
+	uint32_t v = start;
+	for (uint32_t i = 0; i < period; i++) {
+		seq[i] = v;
+		at[v] = i;
+		v = step(v);
+	}
+}
+
+static bool polyTables(void) {
+	if (poly17Seq) {
+		return true;
+	}
+	uint32_t* seq = malloc(POLY17 * sizeof(uint32_t));
+	uint32_t* at = malloc((POLY17 + 1) * sizeof(uint32_t));
+	if (!seq || !at) {
+		free(seq);
+		free(at);
+		return false;
+	}
+	polyTable(step17, 0, POLY17, seq, at, POLY17 + 1);
+	polyTable(step9, 0, POLY9, poly9Seq, poly9At, POLY9 + 1);
+	polyTable(step5, 1, POLY5, poly5Seq, poly5At, POLY5 + 1);
+	polyTable(step4, 1, POLY4, poly4Seq, poly4At, POLY4 + 1);
+	poly17At = at;
+	poly17Seq = seq;
+	return true;
+}
+
+static uint32_t jump(uint32_t v, uint32_t steps, const uint32_t* seq, const uint32_t* at, uint32_t period) {
+	uint32_t i = at[v];
+	return i == STUCK ? v : seq[(i + steps % period) % period];
+}
+
 // The counting owed for the quiet cycles gone by; a counter waiting out its borrow doesn't count,
 // and every wait that was under way is that many cycles shorter
 static void pay(struct Pokey* p) {
 	if (!p->owedCycles) {
 		return;
 	}
-	uint8_t const owed = (uint8_t) (p->owedCycles < 255 ? p->owedCycles : 255);
+	uint32_t const cycles = p->owedCycles;
+	uint32_t base = 0;
+	if (p->skctl & 3) {
+		p->poly17 = jump(p->poly17, cycles, poly17Seq, poly17At, POLY17);
+		p->poly9 = (uint16_t) jump(p->poly9, cycles, poly9Seq, poly9At, POLY9);
+		p->poly5 = (uint8_t) jump(p->poly5, cycles, poly5Seq, poly5At, POLY5);
+		p->poly4 = (uint8_t) jump(p->poly4, cycles, poly4Seq, poly4At, POLY4);
+		uint32_t const d64 = p->div64 + cycles, d15 = p->div15 + cycles;
+		base = p->audctl & AUDCTL_15KHZ ? d15 / 114 : d64 / 28;
+		p->div64 = (uint8_t) (d64 % 28);
+		p->div15 = (uint8_t) (d15 % 114);
+	}
+	uint8_t const owed = (uint8_t) (cycles < 255 ? cycles : 255);
 	for (int i = 0; i < 4; i++) {
 		if (p->borrow[i]) {
 			p->borrow[i] -= owed;
 		} else if (counting(p, i)) {
-			p->counter[i] -= fastChannel(p, i) ? p->owedCycles : p->owedBase;
+			p->counter[i] -= fastChannel(p, i) ? (int32_t) cycles : (int32_t) base;
 		}
 		if (p->audfWait[i]) {
 			p->audfWait[i] -= owed;
@@ -142,7 +222,7 @@ static void pay(struct Pokey* p) {
 	if (p->serial) {
 		p->serial -= p->owedCycles;
 	}
-	p->owedCycles = p->owedBase = 0;
+	p->owedCycles = 0;
 }
 
 // The cycles to come before a counter runs out or a wait under way ends: those run quiet, the
@@ -341,6 +421,7 @@ void pokeyFullCycle(struct Pokey* p) {
 }
 
 uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
+	pay(p);
 	switch (address & 15) {
 	case 8:
 		return p->allpot;

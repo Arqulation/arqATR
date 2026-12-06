@@ -52,30 +52,15 @@ struct Pokey {
 	// The mixed output, 0 to 60
 	int level;
 	// Cycles to come in which nothing but the generators, the dividers and the counters' counting
-	// can change (pokeyQuiet), and the counting owed meanwhile: cycles, and those the 64 kHz or 15 kHz
-	// clock ticked on
+	// can change, and the cycles gone by since, whose stepping and counting is owed (the generators
+	// jump, the dividers and counters add up)
 	uint16_t quiet;
-	uint16_t owedCycles, owedBase;
+	uint16_t owedCycles;
 };
 
-// The generators' and dividers' cycle, which a quiet one is besides the counting it owes
 static inline void pokeyQuietCycle(struct Pokey* p) {
 	p->quiet--;
 	p->owedCycles++;
-	if ((p->skctl & 3) == 0) {
-		return;
-	}
-	p->poly4 = p->poly4 >> 1 | ((p->poly4 ^ p->poly4 >> 1) & 1) << 3;
-	p->poly5 = p->poly5 >> 1 | ((p->poly5 ^ p->poly5 >> 2) & 1) << 4;
-	p->poly9 = (p->poly9 >> 1) + (~((p->poly9 << 8) ^ (p->poly9 << 3)) & 0x100);
-	p->poly17 = (p->poly17 >> 1) + (~((p->poly17 << 16) ^ (p->poly17 << 11)) & 0x10000);
-	if (++p->div64 >= 28) {
-		p->div64 = 0;
-	}
-	if (++p->div15 >= 114) {
-		p->div15 = 0;
-	}
-	p->owedBase += (p->audctl & 0x01) ? !p->div15 : !p->div64;
 }
 
 void pokeyReset(struct Pokey* p);
