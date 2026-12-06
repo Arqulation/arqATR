@@ -274,4 +274,8 @@ void a8CartControl(struct A8* a, uint16_t address, uint8_t value);
 bool a8PiaIrq(const struct A8* a);
 uint8_t a8CartControlRead(struct A8* a, uint16_t address);
 
+// pixels.c: colour clocks with no player or missile on them, two pixels each, from their registers
+// (1-8) and the colours of registers 0-8
+void a8FillClocks(uint32_t* out, const uint8_t* reg, const uint32_t* pixel, int count);
+
 #endif

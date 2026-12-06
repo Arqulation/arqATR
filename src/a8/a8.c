@@ -126,9 +126,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 			if (!shifting) {
 				int stop = nextStart(&starts, x, to);
 				if (out) {
-					for (int c = x; c < stop; c++) {
-						out[(c - LEFT_CLOCK) * 2] = out[(c - LEFT_CLOCK) * 2 + 1] = pixel[pf->reg[c]];
-					}
+					a8FillClocks(out + (x - LEFT_CLOCK) * 2, pf->reg + x, pixel, stop - x);
 				}
 				if (stop >= to) {
 					break;
