@@ -668,14 +668,29 @@ static void dmaMap(struct A8* a, bool firstLine) {
 	if ((n->dmactl & 0x08) && n->line >= FIRST_LINE && n->line < 248) {
 		map[2] = map[3] = map[4] = map[5] = 1;
 	}
-	memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
 	a->virtMask = 0;
 	a->pfFirst = firstLine;
 	a->pfLatchStart = a->pfLatchEnd = false;
 	a->pfActive = true;
 	pfEdges(a, n->dmactl, &a->pfStart, &a->pfEnd);
-	pfFill(a, 0);
-	dmaCompose(a);
+	// Most lines take the same cycles as the one before: its map is kept, unless DMACTL or HSCROL
+	// redrew it partway along
+	uint8_t key[12];
+	memcpy(key, map, 8);
+	key[8] = n->instruction & 15;
+	key[9] = firstLine;
+	key[10] = (uint8_t) a->pfStart;
+	key[11] = (uint8_t) a->pfEnd;
+	if (a->dmaKept && !memcmp(key, a->dmaKey, sizeof(key))) {
+		memcpy(a->dma, a->dmaKeptMap, sizeof(a->dma));
+	} else {
+		memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
+		pfFill(a, 0);
+		dmaCompose(a);
+		memcpy(a->dmaKey, key, sizeof(key));
+		memcpy(a->dmaKeptMap, a->dma, sizeof(a->dma));
+		a->dmaKept = true;
+	}
 	pfRefetch(a);
 }
 
@@ -709,6 +724,7 @@ static void pfDmactl(struct A8* a) {
 	a->pfActive = a->pfLatchStart || w <= (late > 10 ? late : 10);
 	pfFill(a, w + 1);
 	dmaCompose(a);
+	a->dmaKept = false;
 	pfRefetch(a);
 }
 

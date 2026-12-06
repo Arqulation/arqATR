@@ -173,6 +173,9 @@ struct A8 {
 	// where its fetches start and stop, whether each is settled (the beam is past it), whether
 	// they happen at all, whether this is the row's first line, and the row's address
 	uint8_t dmaFixed[8], pfName[116], pfChar[116];
+	// The last map dmaMap made, and what it was made from
+	uint8_t dmaKeptMap[116], dmaKey[12];
+	bool dmaKept;
 	int pfStart, pfEnd;
 	bool pfLatchStart, pfLatchEnd, pfActive, pfFirst;
 	uint16_t pfRowAddr;
