@@ -30,9 +30,26 @@ target_include_directories(arq_atr PUBLIC src)
 target_link_libraries(arq_atr PUBLIC m arqulators-common)
 target_compile_options(arq_atr PRIVATE -O3)
 
+# A separate gprof-instrumented core and runner for finding CPU hot paths. Keep profiling hooks
+# out of the normal library used by libretro and the standalone app.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND UNIX)
+	add_library(arq_atr_profiled STATIC src/atr.c ${COMMON_SOURCES} ${A26_SOURCES} ${A8_SOURCES} ${A78_SOURCES} ${LYNX_SOURCES})
+	target_include_directories(arq_atr_profiled PUBLIC src)
+	target_link_libraries(arq_atr_profiled PUBLIC m arqulators-common)
+	target_compile_options(arq_atr_profiled PRIVATE -O2 -g -pg -fno-omit-frame-pointer)
+	target_link_options(arq_atr_profiled INTERFACE -pg)
+endif()
+
 # atrrun, the headless runner the checks use
 add_executable(atrrun tools/atrrun.c)
 target_link_libraries(atrrun arq_atr)
+
+if(TARGET arq_atr_profiled)
+	add_executable(atrrun-profiled tools/atrrun.c)
+	target_link_libraries(atrrun-profiled arq_atr_profiled)
+	target_compile_options(atrrun-profiled PRIVATE -O2 -g -pg -fno-omit-frame-pointer)
+	target_link_options(atrrun-profiled PRIVATE -pg)
+endif()
 
 # The 6502 alone against Tom Harte's SingleStepTests (tests/README.md says where they come from)
 add_executable(sst tests/sst.c)
