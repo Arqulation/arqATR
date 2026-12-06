@@ -49,10 +49,34 @@ static uint8_t spriteStep(struct Gtia* g, int x) {
 	return out;
 }
 
+// Where the players and missiles start, one bit per colour clock: on a clock that isn't one of
+// these, with every shift register empty, spriteStep changes nothing
+struct Starts {
+	uint64_t at[4];
+};
+
+static void startsOf(const struct Gtia* g, struct Starts* s) {
+	memset(s, 0, sizeof(*s));
+	for (int i = 0; i < 4; i++) {
+		s->at[g->hposp[i] >> 6] |= 1ull << (g->hposp[i] & 63);
+		s->at[g->hposm[i] >> 6] |= 1ull << (g->hposm[i] & 63);
+	}
+}
+
+static inline bool shiftersIdle(const struct Gtia* g, const struct Starts* s, int x) {
+	uint64_t shifting;
+	memcpy(&shifting, g->shift, sizeof(shifting));
+	return !shifting && !(s->at[(x >> 6) & 3] >> (x & 63) & 1);
+}
+
 // Runs the players' and missiles' shifters on to a colour clock of the line without drawing
 static void spritesTo(struct A8* a, int clock) {
+	struct Starts starts;
+	startsOf(&a->gtia, &starts);
 	for (; a->spriteClock < clock; a->spriteClock++) {
-		spriteStep(&a->gtia, a->spriteClock);
+		if (!shiftersIdle(&a->gtia, &starts, a->spriteClock)) {
+			spriteStep(&a->gtia, a->spriteClock);
+		}
 	}
 }
 
@@ -68,12 +92,23 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	// resolution when PRIOR leaves it, each pair of bits picking PF0-PF3
 	bool pseudo = a->pseudoE && !(g->prior & 0xC0) && pf->hiresLine;
 	bool hires = pf->hiresLine && !pseudo;
+	struct Starts starts;
+	startsOf(g, &starts);
+	// Without a player or missile on a clock, nothing collides and an ordinary line's pixel is its
+	// playfield colour
+	bool plain = !(g->prior & 0xC0) && !hires;
 	for (int x = from; x < to; x++) {
 		uint8_t reg = pf->reg[x];
 		if (pseudo && reg == COLPF2) {
 			reg = (uint8_t) (COLPF0 + (pf->hires[x] & 3));
 		}
-		uint8_t objects4 = spriteStep(g, x);
+		uint8_t objects4 = shiftersIdle(g, &starts, x) ? 0 : spriteStep(g, x);
+		if (!objects4 && plain) {
+			if (out) {
+				out[(x - LEFT_CLOCK) * 2] = out[(x - LEFT_CLOCK) * 2 + 1] = a->colors[g->color[reg]];
+			}
+			continue;
+		}
 		uint8_t p = objects4 & 15, m = objects4 >> 4;
 		// The playfield as collisions see it: one bit for each of PF0-PF3
 		uint8_t field = reg >= COLPF0 && reg <= COLPF3 ? 1 << (reg - COLPF0) : 0;
@@ -405,13 +440,22 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 			}
 			break;
 		}
+		// The GTIA modes read the same bits four at a time
+		if (x >= from && x + perByte <= to && x + perByte <= 228) {
+			memcpy(&pf->reg[x], regs, (size_t) perByte);
+			memcpy(&pf->hires[x], fine, (size_t) perByte);
+			if (pf->hiresLine) {
+				pf->value[x] = pf->value[x + 1] = byte >> 4;
+				pf->value[x + 2] = pf->value[x + 3] = byte & 15;
+			}
+			continue;
+		}
 		for (int k = 0; k < perByte; k++) {
 			int at = x + k;
 			if (at >= from && at < to && at < 228) {
 				pf->reg[at] = regs[k];
 				pf->hires[at] = fine[k];
 				if (pf->hiresLine) {
-					// The GTIA modes read the same bits four at a time
 					pf->value[at] = k < 2 ? byte >> 4 : byte & 15;
 				}
 			}
@@ -743,7 +787,38 @@ static void virtualFetch(struct A8* a, int c) {
 }
 
 // One machine cycle passes
+// POKEY's cycle, the sound it makes and the interrupt line
+static inline void pokeyLines(struct A8* a) {
+	int before = a->pokey.level;
+	pokeyClock(&a->pokey);
+	if (a->pokey.level != before) {
+		sound(a);
+	}
+	a->cpu.irq = pokeyIrq(&a->pokey) || (a->computer && a8PiaIrq(a));
+}
+
+// The computers' serial bus and cassette
+static inline void serialTicks(struct A8* a) {
+	if (a->computer && a8Now(a) >= a->sio.nextByte) {
+		a8SioTick(a);
+	}
+	if (a->tape && a8Now(a) >= a->tapeState.next) {
+		a8TapeTick(a);
+	}
+}
+
+static inline void pokeyTick(struct A8* a) {
+	pokeyLines(a);
+	serialTicks(a);
+}
+
 static inline void tick(struct A8* a) {
+	if (a->cycle >= 16 && a->cycle < 103) {
+		// Cycles 17 to 103 have nothing of ANTIC's or the line's to look at
+		a->cycle++;
+		pokeyTick(a);
+		return;
+	}
 	if (!MIDLINE && a->cycle >= 104) {
 		lineDraw(a);
 	}
@@ -792,12 +867,7 @@ static inline void tick(struct A8* a) {
 			a->nmiLine = 0;
 		}
 	}
-	int before = a->pokey.level;
-	pokeyClock(&a->pokey);
-	if (a->pokey.level != before) {
-		sound(a);
-	}
-	a->cpu.irq = pokeyIrq(&a->pokey) || (a->computer && a8PiaIrq(a));
+	pokeyLines(a);
 	if (a->cycle >= LINE_CYCLES) {
 		lineDraw(a);
 		a->cycle = 0;
@@ -808,12 +878,7 @@ static inline void tick(struct A8* a) {
 		}
 		lineStart(a);
 	}
-	if (a->computer && a8Now(a) >= a->sio.nextByte) {
-		a8SioTick(a);
-	}
-	if (a->tape && a8Now(a) >= a->tapeState.next) {
-		a8TapeTick(a);
-	}
+	serialTicks(a);
 }
 
 // One CPU cycle. WSYNC pulls RDY two cycles after the write, but not on a write cycle, which RDY
