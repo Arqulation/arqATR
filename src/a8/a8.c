@@ -63,6 +63,21 @@ static void startsOf(const struct Gtia* g, struct Starts* s) {
 	}
 }
 
+// The first clock from x (before to) where an object starts
+static inline int nextStart(const struct Starts* s, int x, int to) {
+	for (int w = x >> 6; w < 4 && w << 6 < to; w++) {
+		uint64_t bits = s->at[w];
+		if (w == x >> 6) {
+			bits &= ~0ull << (x & 63);
+		}
+		if (bits) {
+			int at = (w << 6) + __builtin_ctzll(bits);
+			return at < to ? at : to;
+		}
+	}
+	return to;
+}
+
 static inline bool shiftersIdle(const struct Gtia* g, const struct Starts* s, int x) {
 	uint64_t shifting;
 	memcpy(&shifting, g->shift, sizeof(shifting));
@@ -97,7 +112,30 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	// Without a player or missile on a clock, nothing collides and an ordinary line's pixel is its
 	// playfield colour
 	bool plain = !(g->prior & 0xC0) && !hires;
+	// A stretch with no object shifting or starting, on a plain line, is its playfield's colours
+	uint32_t pixel[9];
+	if (plain && !pseudo) {
+		for (int r = 0; r < 9; r++) {
+			pixel[r] = a->colors[g->color[r]];
+		}
+	}
 	for (int x = from; x < to; x++) {
+		if (plain && !pseudo) {
+			uint64_t shifting;
+			memcpy(&shifting, g->shift, sizeof(shifting));
+			if (!shifting) {
+				int stop = nextStart(&starts, x, to);
+				if (out) {
+					for (int c = x; c < stop; c++) {
+						out[(c - LEFT_CLOCK) * 2] = out[(c - LEFT_CLOCK) * 2 + 1] = pixel[pf->reg[c]];
+					}
+				}
+				if (stop >= to) {
+					break;
+				}
+				x = stop;
+			}
+		}
 		uint8_t reg = pf->reg[x];
 		if (pseudo && reg == COLPF2) {
 			reg = (uint8_t) (COLPF0 + (pf->hires[x] & 3));
@@ -312,6 +350,21 @@ static uint8_t glyphAt(struct A8* a, int i, uint16_t address) {
 	return anticRead(a, address);
 }
 
+// The four-colour text modes' registers for each row of a glyph, with PF2 or (an inverse
+// character) PF3 for its 11 pixels
+static uint8_t fourColours[2][256][4];
+
+static void fourColourTable(void) {
+	for (int inverse = 0; inverse < 2; inverse++) {
+		for (int glyph = 0; glyph < 256; glyph++) {
+			for (int k = 0; k < 4; k++) {
+				uint8_t v = glyph >> (6 - k * 2) & 3;
+				fourColours[inverse][glyph][k] = v == 0 ? COLBK : v == 1 ? COLPF0 : v == 2 ? COLPF1 : inverse ? COLPF3 : COLPF2;
+			}
+		}
+	}
+}
+
 static void playfield(struct A8* a, struct Playfield* pf) {
 	struct Antic* n = &a->antic;
 	memset(pf->reg, COLBK, sizeof(pf->reg));
@@ -346,7 +399,9 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 		// Each mode gives a colour register per colour clock, in pixels of 1, 2 or 4 clocks
 		uint8_t regs[16];
 		uint8_t fine[16];
-		memset(fine, 0, sizeof(fine));
+		if (pf->hiresLine) {
+			memset(fine, 0, sizeof(fine));
+		}
 		switch (mode) {
 		case 2:
 		case 3: {
@@ -391,10 +446,7 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 				row = 7 - row;
 			}
 			uint8_t glyph = glyphAt(a, i, ((n->chbase & 0xFC) << 8) + (byte & 0x7F) * 8 + (row & 7));
-			for (int k = 0; k < 4; k++) {
-				uint8_t v = glyph >> (6 - k * 2) & 3;
-				regs[k] = v == 0 ? COLBK : v == 1 ? COLPF0 : v == 2 ? COLPF1 : byte & 0x80 ? COLPF3 : COLPF2;
-			}
+			memcpy(regs, fourColours[byte >> 7][glyph], 4);
 			break;
 		}
 		case 6:
@@ -443,8 +495,8 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 		// The GTIA modes read the same bits four at a time
 		if (x >= from && x + perByte <= to && x + perByte <= 228) {
 			memcpy(&pf->reg[x], regs, (size_t) perByte);
-			memcpy(&pf->hires[x], fine, (size_t) perByte);
 			if (pf->hiresLine) {
+				memcpy(&pf->hires[x], fine, (size_t) perByte);
 				pf->value[x] = pf->value[x + 1] = byte >> 4;
 				pf->value[x + 2] = pf->value[x + 3] = byte & 15;
 			}
@@ -454,8 +506,8 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 			int at = x + k;
 			if (at >= from && at < to && at < 228) {
 				pf->reg[at] = regs[k];
-				pf->hires[at] = fine[k];
 				if (pf->hiresLine) {
+					pf->hires[at] = fine[k];
 					pf->value[at] = k < 2 ? byte >> 4 : byte & 15;
 				}
 			}
@@ -1682,6 +1734,11 @@ static void updateInput(struct A8* a) {
 }
 
 static void power(struct A8* a) {
+	static bool tables;
+	if (!tables) {
+		fourColourTable();
+		tables = true;
+	}
 	memset(&a->cpu, 0, sizeof(a->cpu));
 	memset(a->ram, 0, sizeof(a->ram));
 	memset(&a->antic, 0, sizeof(a->antic));
