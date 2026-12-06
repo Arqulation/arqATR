@@ -97,34 +97,9 @@ struct Lynx {
 	uint32_t palette[16];
 	struct Blip blip;
 	bool noBoot;
-	// Derived from timer controls; kept last so previous serialized states remain a prefix.
-	uint64_t timerMask;
 };
 
 static void timerClock(struct Lynx* l, int i);
-
-static void timerMaskUpdate(struct Lynx* l, int i) {
-	struct Timer* t = &l->timer[i];
-	uint64_t bit = 1ull << i;
-	if ((t->control & 8) && (t->control & 7) != 7) {
-		l->timerMask |= bit;
-	} else {
-		l->timerMask &= ~bit;
-	}
-}
-
-static inline int timerFirst(uint64_t mask) {
-#if defined(__GNUC__) || defined(__clang__)
-	return __builtin_ctzll((unsigned long long) mask);
-#else
-	int i = 0;
-	while (!(mask & 1)) {
-		mask >>= 1;
-		i++;
-	}
-	return i;
-#endif
-}
 
 // --- Sound
 
@@ -295,8 +270,7 @@ static void timerNow(struct Lynx* l, int i) {
 // The next look is due when the first timer runs out; the sound changed meanwhile is mixed
 static void timersDone(struct Lynx* l) {
 	uint64_t due = UINT64_MAX;
-	for (uint64_t active = l->timerMask; active; active &= active - 1) {
-		int i = timerFirst(active);
+	for (int i = 0; i < 12; i++) {
 		due = l->timer[i].runsOut < due ? l->timer[i].runsOut : due;
 	}
 	l->timerDue = due;
@@ -308,8 +282,8 @@ static void timersDone(struct Lynx* l) {
 
 // All of them, for a look at their registers
 static void timersNow(struct Lynx* l) {
-	for (uint64_t active = l->timerMask; active; active &= active - 1) {
-		timerNow(l, timerFirst(active));
+	for (int i = 0; i < 12; i++) {
+		timerNow(l, i);
 	}
 	timersDone(l);
 }
@@ -317,8 +291,7 @@ static void timersNow(struct Lynx* l) {
 // Those that have run out
 static void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
-		for (uint64_t active = l->timerMask; active; active &= active - 1) {
-			int i = timerFirst(active);
+		for (int i = 0; i < 12; i++) {
 			if (l->timer[i].runsOut <= l->ticks) {
 				timerNow(l, i);
 			}
@@ -989,8 +962,7 @@ static uint8_t mikeyRead(struct Lynx* l, uint8_t at) {
 
 static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 	if (at < 0x40) {
-		int i = at < 0x20 ? at >> 2 : 8 + ((at - 0x20) >> 3);
-		struct Timer* t = &l->timer[i];
+		struct Timer* t = &l->timer[at < 0x20 ? at >> 2 : 8 + ((at - 0x20) >> 3)];
 		int reg = at < 0x20 ? at & 3 : -1;
 		if (at >= 0x20) {
 			switch (at & 7) {
@@ -1032,7 +1004,6 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 			}
 			t->control = value & ~0x40;
 			t->last = l->ticks;
-			timerMaskUpdate(l, i);
 			break;
 		case 2:
 			t->count = value;
@@ -1188,7 +1159,6 @@ static void power(struct Lynx* l) {
 	memset(l->ram, 0xFF, sizeof(l->ram));
 	memset(l->timer, 0, sizeof(l->timer));
 	l->timerDue = 0;
-	l->timerMask = 0;
 	memset(l->reg, 0, sizeof(l->reg));
 	l->mapctl = 0;
 	l->pageMode = l->streamOpen = false;
@@ -1427,8 +1397,6 @@ static size_t stateSize(void* console) {
 	return sizeof(struct Lynx);
 }
 
-_Static_assert(offsetof(struct Lynx, timerMask) + sizeof(uint64_t) == sizeof(struct Lynx), "timer mask must stay last");
-
 static bool stateSave(void* console, uint8_t* data) {
 	memcpy(data, console, sizeof(struct Lynx));
 	return true;
@@ -1436,19 +1404,12 @@ static bool stateSave(void* console, uint8_t* data) {
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct Lynx* l = console;
-	size_t oldSize = offsetof(struct Lynx, timerMask);
-	if (size != sizeof(struct Lynx) && size != oldSize) {
+	if (size != sizeof(struct Lynx)) {
 		return false;
 	}
 	uint8_t* cart = l->cart;
-	memcpy(l, data, size);
+	memcpy(l, data, sizeof(*l));
 	l->cart = cart;
-	if (size == oldSize) {
-		l->timerMask = 0;
-		for (int i = 0; i < 12; i++) {
-			timerMaskUpdate(l, i);
-		}
-	}
 	return true;
 }
 
