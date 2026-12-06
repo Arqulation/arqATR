@@ -55,6 +55,8 @@ struct Lynx {
 	int line;
 	bool frameDone;
 	uint64_t frameStart, frameTicks;
+	// The earliest tick a self-clocked timer has a clock due (0 after a timer register write)
+	uint64_t timerDue;
 	int soundLevel[2];
 	// Suzy: its address registers as bytes, the maths registers and the rest
 	uint8_t reg[0x30];
@@ -242,18 +244,22 @@ static void timerClock(struct Lynx* l, int i) {
 
 // Brings the timers with their own clocks up to now
 static void timers(struct Lynx* l) {
-	for (int i = 0; i < 12; i++) {
-		struct Timer* t = &l->timer[i];
-		unsigned select = t->control & 7;
-		if (select == 7 || !(t->control & 8)) {
-			t->last = l->ticks;
-			continue;
+	if (l->ticks >= l->timerDue) {
+		uint64_t due = UINT64_MAX;
+		for (int i = 0; i < 12; i++) {
+			struct Timer* t = &l->timer[i];
+			unsigned select = t->control & 7;
+			if (select == 7 || !(t->control & 8)) {
+				continue;
+			}
+			uint64_t period = (uint64_t) 16 << select;
+			while (l->ticks - t->last >= period) {
+				t->last += period;
+				timerClock(l, i);
+			}
+			due = t->last + period < due ? t->last + period : due;
 		}
-		uint64_t period = (uint64_t) 16 << select;
-		while (l->ticks - t->last >= period) {
-			t->last += period;
-			timerClock(l, i);
-		}
+		l->timerDue = due;
 	}
 	bool serial = ((l->serctl & 0x80) && !l->txWaiting) || ((l->serctl & 0x40) && l->rxReady);
 	l->cpu.irq = l->irqs | (serial ? 0x10 : 0);
@@ -950,6 +956,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				return;
 			}
 		}
+		l->timerDue = 0;
 		switch (reg) {
 		case 0:
 			t->backup = value;
