@@ -110,15 +110,31 @@ static bool counting(const struct Pokey* p, int i) {
 	return !joinedHigh && !(i >= 2 && (p->skctl & 0x10));
 }
 
-// The counting owed for the quiet cycles gone by
+// The counting owed for the quiet cycles gone by; a counter waiting out its borrow doesn't count,
+// and every wait that was under way is that many cycles shorter
 static void pay(struct Pokey* p) {
 	if (!p->owedCycles) {
 		return;
 	}
+	uint8_t const owed = (uint8_t) (p->owedCycles < 255 ? p->owedCycles : 255);
 	for (int i = 0; i < 4; i++) {
-		if (counting(p, i)) {
+		if (p->borrow[i]) {
+			p->borrow[i] -= owed;
+		} else if (counting(p, i)) {
 			p->counter[i] -= fastChannel(p, i) ? p->owedCycles : p->owedBase;
 		}
+		if (p->audfWait[i]) {
+			p->audfWait[i] -= owed;
+		}
+	}
+	if (p->serTick) {
+		p->serTick -= owed;
+	}
+	if (p->twoTone) {
+		p->twoTone -= owed;
+	}
+	if (p->resetWait) {
+		p->resetWait -= owed;
 	}
 	if (p->scanning) {
 		p->scanCycles += p->owedCycles;
@@ -129,16 +145,26 @@ static void pay(struct Pokey* p) {
 	p->owedCycles = p->owedBase = 0;
 }
 
-// The cycles to come in which no counter runs out and nothing else waits to happen: those run
-// quiet, the counting owed
+// The cycles to come before a counter runs out or a wait under way ends: those run quiet, the
+// counting owed
 static uint16_t quietCycles(const struct Pokey* p) {
-	if (p->serTick || p->twoTone || p->resetWait || ((p->skctl & 3) == 0 && p->shutOff < 16)) {
+	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
 		return 0;
 	}
 	uint32_t quiet = 65535;
+	uint8_t const waits[3] = { p->serTick, p->twoTone, p->resetWait };
+	for (int i = 0; i < 3; i++) {
+		if (waits[i]) {
+			quiet = waits[i] - 1u < quiet ? waits[i] - 1u : quiet;
+		}
+	}
 	for (int i = 0; i < 4; i++) {
-		if (p->borrow[i] || p->audfWait[i]) {
-			return 0;
+		if (p->audfWait[i]) {
+			quiet = p->audfWait[i] - 1u < quiet ? p->audfWait[i] - 1u : quiet;
+		}
+		if (p->borrow[i]) {
+			quiet = p->borrow[i] - 1u < quiet ? p->borrow[i] - 1u : quiet;
+			continue;
 		}
 		if (!counting(p, i)) {
 			continue;
