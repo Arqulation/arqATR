@@ -27,7 +27,8 @@ enum { WIDTH = 160, HEIGHT = 102, CYCLE_TICKS = 5, SPRITE_TICKS = 3 };
 struct Timer {
 	uint8_t backup, control, count;
 	bool done, lastClock, borrowIn, borrowOut;
-	uint64_t last;
+	// The tick of its last clock, and when it runs out next if it has a clock of its own
+	uint64_t last, runsOut;
 	// Sound channels only
 	int8_t volume, output;
 	uint8_t feedback;
@@ -55,7 +56,7 @@ struct Lynx {
 	int line;
 	bool frameDone;
 	uint64_t frameStart, frameTicks;
-	// The earliest tick a self-clocked timer has a clock due (0 after a timer register write)
+	// The earliest tick a timer runs out
 	uint64_t timerDue;
 	int soundLevel[2];
 	// Suzy: its address registers as bytes, the maths registers and the rest
@@ -239,24 +240,64 @@ static void timerClock(struct Lynx* l, int i) {
 	}
 }
 
-// Brings the timers with their own clocks up to now
+// Brings a timer with its own clock up to now. Its clocks before the one it runs out on only
+// count it down, so those go in one step.
+static void timerNow(struct Lynx* l, int i) {
+	struct Timer* t = &l->timer[i];
+	unsigned select = t->control & 7;
+	t->runsOut = UINT64_MAX;
+	if (select == 7 || !(t->control & 8)) {
+		return;
+	}
+	uint64_t const period = (uint64_t) 16 << select;
+	uint64_t clocks = (l->ticks - t->last) >> (4 + select);
+	while (clocks) {
+		if (t->done && !(t->control & 0x10)) {
+			t->last += clocks * period;
+			break;
+		}
+		if (clocks <= t->count) {
+			t->count -= (uint8_t) clocks;
+			t->borrowOut = false;
+			t->last += clocks * period;
+			break;
+		}
+		clocks -= t->count + 1u;
+		t->last += (t->count + 1u) * period;
+		t->count = 0;
+		timerClock(l, i);
+	}
+	if (!t->done || (t->control & 0x10)) {
+		t->runsOut = t->last + (t->count + 1u) * period;
+	}
+}
+
+// The next look is due when the first timer runs out
+static void timersDone(struct Lynx* l) {
+	uint64_t due = UINT64_MAX;
+	for (int i = 0; i < 12; i++) {
+		due = l->timer[i].runsOut < due ? l->timer[i].runsOut : due;
+	}
+	l->timerDue = due;
+}
+
+// All of them, for a look at their registers
+static void timersNow(struct Lynx* l) {
+	for (int i = 0; i < 12; i++) {
+		timerNow(l, i);
+	}
+	timersDone(l);
+}
+
+// Those that have run out
 static void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
-		uint64_t due = UINT64_MAX;
 		for (int i = 0; i < 12; i++) {
-			struct Timer* t = &l->timer[i];
-			unsigned select = t->control & 7;
-			if (select == 7 || !(t->control & 8)) {
-				continue;
+			if (l->timer[i].runsOut <= l->ticks) {
+				timerNow(l, i);
 			}
-			uint64_t period = (uint64_t) 16 << select;
-			while (l->ticks - t->last >= period) {
-				t->last += period;
-				timerClock(l, i);
-			}
-			due = t->last + period < due ? t->last + period : due;
 		}
-		l->timerDue = due;
+		timersDone(l);
 	}
 	bool serial = ((l->serctl & 0x80) && !l->txWaiting) || ((l->serctl & 0x40) && l->rxReady);
 	l->cpu.irq = l->irqs | (serial ? 0x10 : 0);
@@ -953,7 +994,6 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				return;
 			}
 		}
-		l->timerDue = 0;
 		switch (reg) {
 		case 0:
 			t->backup = value;
@@ -975,6 +1015,8 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 			t->borrowOut = value & 1;
 			break;
 		}
+		timerNow(l, (int) (t - l->timer));
+		timersDone(l);
 		return;
 	}
 	switch (at) {
@@ -1063,6 +1105,7 @@ static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
 			}
 		} else if (address < 0xFE00) {
 			if (!(l->mapctl & 2)) {
+				timersNow(l);
 				timers(l);
 				return mikeyRead(l, address);
 			}
@@ -1090,6 +1133,7 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 			}
 		} else if (address < 0xFE00) {
 			if (!(l->mapctl & 2)) {
+				timersNow(l);
 				timers(l);
 				mikeyWrite(l, address, value);
 				return;
