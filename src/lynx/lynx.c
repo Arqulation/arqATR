@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "atr.h"
 #include "common/blip.h"
+#include "cpu/jit.h"
 #include "cpu/m6502.h"
 #include "crc32.h"
 
@@ -102,7 +103,13 @@ struct Lynx {
 	uint32_t palette[16];
 	struct Blip blip;
 	bool noBoot;
+	// The recompiler (Balanced and Fast), and where it compiled code from
+	struct Jit* jit;
+	const uint8_t* jitMap;
 };
+
+// A frame with the display's timers stopped lasts a 60th of a second
+enum { FRAME_LIMIT = 16000000 / 50 };
 
 static void timerClock(struct Lynx* l, int i);
 
@@ -505,6 +512,9 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 			l->ram[at] = left ? (byte & 0x0F) | s->collision << 4 : (byte & 0xF0) | s->collision;
 			l->suzyAccesses += 2;
 		}
+		if (l->jitMap && l->jitMap[at]) {
+			jitWritten(l->jit, at, 1);
+		}
 	}
 	if (!transparent) {
 		uint16_t at = reg16(l, VIDBAS) + offset;
@@ -515,6 +525,9 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 		}
 		l->ram[at] = left ? (byte & 0x0F) | value << 4 : (byte & 0xF0) | (value & 15);
 		l->suzyAccesses += s->type == 6 ? 2 : 1;
+		if (l->jitMap && l->jitMap[at]) {
+			jitWritten(l->jit, at, 1);
+		}
 	}
 }
 
@@ -667,6 +680,9 @@ static void sprites(struct Lynx* l) {
 			}
 		}
 		uint16_t depository = scb + reg16(l, COLLOFF);
+		if (l->jitMap && l->jitMap[depository]) {
+			jitWritten(l->jit, depository, 1);
+		}
 		if (s.collide && (s.type == 2 || s.type == 3 || s.type == 4 || s.type == 6 || s.type == 7)) {
 			l->ram[depository] = s.hit;
 			l->suzyAccesses++;
@@ -1185,14 +1201,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 
 // --- The bus
 
-static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
-	// Page mode: an instruction byte fetched while the CPU's instruction stream is open keeps the
-	// RAM's row and takes a tick less, except at the start of each 16 bytes. Data reads and
-	// writes close the stream. Off until MAPCTL is first written, and when its bit 7 is set.
-	bool fetch = address == (uint16_t) (l->cpu.pc - 1);
-	unsigned page = fetch & l->streamOpen & ((address & 15) != 0) & l->pageMode;
-	l->ticks += CYCLE_TICKS - page;
-	l->streamOpen = fetch;
+static inline uint8_t memoryRead(struct Lynx* l, uint16_t address) {
 	if (address >= 0xFC00) {
 		if (address < 0xFD00) {
 			if (!(l->mapctl & 1)) {
@@ -1219,6 +1228,22 @@ static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
 	return l->ram[address];
 }
 
+static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
+	// Page mode: an instruction byte fetched while the CPU's instruction stream is open keeps the
+	// RAM's row and takes a tick less, except at the start of each 16 bytes. Data reads and
+	// writes close the stream. Off until MAPCTL is first written, and when its bit 7 is set.
+	bool fetch = address == (uint16_t) (l->cpu.pc - 1);
+	unsigned page = fetch & l->streamOpen & ((address & 15) != 0) & l->pageMode;
+	l->ticks += CYCLE_TICKS - page;
+	l->streamOpen = fetch;
+	return memoryRead(l, address);
+}
+
+// Where the RAM stops being plain: Suzy, Mikey, the boot ROM and MAPCTL, as MAPCTL leaves them
+static uint32_t ramTop(const struct Lynx* l) {
+	return !(l->mapctl & 1) ? 0xFC00 : !(l->mapctl & 2) ? 0xFD00 : !(l->mapctl & 4) ? 0xFE00 : 0xFFF8;
+}
+
 static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 	l->ticks += CYCLE_TICKS;
 	l->streamOpen = false;
@@ -1240,11 +1265,17 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 		} else if (address == 0xFFF9) {
 			l->mapctl = value;
 			l->pageMode = !(value & 0x80);
+			if (l->jit) {
+				jitMemory(l->jit, ramTop(l), l->pageMode);
+			}
 			return;
 		}
 	}
 	// Writes under the ROM reach the RAM
 	l->ram[address] = value;
+	if (l->jitMap && l->jitMap[address]) {
+		jitWritten(l->jit, address, 1);
+	}
 }
 
 #define M6502_BUS struct Lynx
@@ -1278,6 +1309,55 @@ static void power(struct Lynx* l) {
 	l->cpu.s = 0xFF;
 	l->cpu.p = FLAG_I | FLAG_U;
 	lynxCpuReset(l, &l->cpu);
+}
+
+// --- The recompiler's view of the Lynx
+
+
+// A data access outside the plain RAM, as the bus makes it
+static uint8_t jitRead(void* console, uint16_t address) {
+	struct Lynx* l = console;
+	l->ticks += CYCLE_TICKS;
+	l->streamOpen = false;
+	return memoryRead(l, address);
+}
+
+static void jitWrite(void* console, uint16_t address, uint8_t value) {
+	busWrite(console, address, value);
+}
+
+static void jitStep(void* console) {
+	struct Lynx* l = console;
+	lynxCpuStep(l, &l->cpu);
+}
+
+static uint64_t jitDue(void* console, bool* leave) {
+	struct Lynx* l = console;
+	timers(l);
+	uint64_t end = l->frameStart + FRAME_LIMIT;
+	*leave = l->frameDone || l->ticks >= end;
+	return l->timerDue < end ? l->timerDue : end;
+}
+
+static void jitStart(struct Lynx* l) {
+	struct JitConsole io = {
+		.console = l,
+		.cpu = &l->cpu,
+		.ticks = &l->ticks,
+		.ram = l->ram,
+		.ramTop = ramTop(l),
+		.cmos = 1,
+		.accessTicks = CYCLE_TICKS,
+		.saving = l->pageMode,
+		.mask = 15,
+		.open = &l->streamOpen,
+		.step = jitStep,
+		.due = jitDue,
+		.read = jitRead,
+		.write = jitWrite,
+	};
+	l->jit = jitCreate(&io);
+	l->jitMap = l->jit ? jitCodeMap(l->jit) : NULL;
 }
 
 static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
@@ -1408,6 +1488,7 @@ static void destroy(void* console) {
 		}
 		fprintf(stderr, "\nirqs %02X serctl %02X\n", l->irqs, l->serctl);
 	}
+	jitDestroy(l->jit);
 	free(l->cart);
 	free(l);
 }
@@ -1416,6 +1497,9 @@ static void reset(void* console, bool hard) {
 	struct Lynx* l = console;
 	if (!l->noBoot) {
 		power(l);
+	}
+	if (l->jit) {
+		jitFlush(l->jit);
 	}
 }
 
@@ -1429,7 +1513,20 @@ static void run(void* console, const struct AtrInput* input) {
 	if (trace < 0) {
 		trace = getenv("ATR_TRACE") ? atoi(getenv("ATR_TRACE")) : 0;
 	}
-	while (!l->frameDone && l->ticks - l->frameStart < 16000000 / 50) {
+	// Exact keeps the interpreter; Balanced and Fast run compiled code, with the same results
+	if (atrMode == ATR_EXACT) {
+		if (l->jit) {
+			jitDestroy(l->jit);
+			l->jit = NULL;
+			l->jitMap = NULL;
+		}
+	} else if (!l->jit) {
+		jitStart(l);
+	}
+	while (!l->frameDone && l->ticks - l->frameStart < FRAME_LIMIT) {
+		if (l->jit && !trace && jitRun(l->jit)) {
+			continue;
+		}
 		if (trace > 0) {
 			trace--;
 			fprintf(stderr, "%04X a%02X x%02X y%02X s%02X p%02X irq%02X map%02X\n", l->cpu.pc, l->cpu.a, l->cpu.x, l->cpu.y,
@@ -1501,6 +1598,9 @@ static size_t stateSize(void* console) {
 
 static bool stateSave(void* console, uint8_t* data) {
 	memcpy(data, console, sizeof(struct Lynx));
+	// The same state whatever the mode
+	memset(data + offsetof(struct Lynx, jit), 0, sizeof(struct Jit*));
+	memset(data + offsetof(struct Lynx, jitMap), 0, sizeof(const uint8_t*));
 	return true;
 }
 
@@ -1510,8 +1610,15 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 		return false;
 	}
 	uint8_t* cart = l->cart;
+	struct Jit* jit = l->jit;
+	const uint8_t* jitMap = l->jitMap;
 	memcpy(l, data, sizeof(*l));
 	l->cart = cart;
+	l->jit = jit;
+	l->jitMap = jitMap;
+	if (jit) {
+		jitFlush(jit);
+	}
 	return true;
 }
 

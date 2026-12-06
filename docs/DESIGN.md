@@ -9,7 +9,9 @@ behaviour is checked against; none of their code is copied.
 src/atr.h          what a console gives a frontend (struct AtrCore): create, run a frame, picture,
                    sound, save states, memory
 src/atr.c          which console takes a file
-src/cpu/           the 6502 (m6502.inc), included by each console with its own bus
+src/cpu/           the 6502 (m6502.inc), included by each console with its own bus, and the
+                   recompiler that Balanced and Fast run in its place (jit.c, with a backend for
+                   x86-64 in x64/ and for AArch64 in a64/; nojit.c for other hosts)
 src/common/        what consoles share: the sound resampler (blip), and chips more than one console
                    has (TIA sound, RIOT, POKEY) once a second console needs them
 src/a26/           Atari 2600: 6507, TIA, RIOT, cartridge boards
@@ -48,6 +50,26 @@ one that interrupts, and the serial port's clock while a byte is on the wire. Th
 brought up to date when Mikey is next accessed and when a frame ends. A sound channel's steps are
 heard at their own ticks whenever they are counted. Fast hears a channel that steps above
 62.5 kHz as its mean level over each 16 µs.
+
+## The recompiler
+
+Balanced and Fast run a console's code compiled to the host's, a block at a time, with the same
+results as the interpreter, which Exact keeps. The Lynx uses it so far.
+
+- An instruction's ticks come from the interpreter: `trace.c` runs it on a bus that only records,
+  so compiled code counts each access as the interpreter makes it, the Lynx's cheaper fetches
+  included.
+- After every instruction the ticks are compared with the console's next deadline. There its
+  timers run, and a frame can end. Interrupts go to the interpreter, and so do the instructions
+  that change whether one is taken (CLI, SEI, PLP, RTI, BRK).
+- A write to bytes that code was compiled from throws that code away. An operand a game keeps
+  rewriting is read from memory as its instruction runs.
+- An access outside the plain RAM, when it is the instruction's last, calls the console's own
+  read or write at the tick it happens. Other instructions that reach outside the RAM run on the
+  interpreter.
+
+The files are laid out as arqGBA's are: `jit.h` is what a console sees, `jit-internal.h` and
+`jit-compile.h` are shared with the backends, and the backends emit with Arqulators' encoders.
 
 ## The reference for each console
 

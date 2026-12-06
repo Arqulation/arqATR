@@ -1,0 +1,31 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// Without a recompiler, for hosts that have no backend: every instruction runs on the interpreter.
+
+#include "cpu/jit.h"
+
+struct Jit* jitCreate(const struct JitConsole* console) {
+	return NULL;
+}
+
+void jitDestroy(struct Jit* jit) {
+}
+
+bool jitRun(struct Jit* jit) {
+	return false;
+}
+
+void jitWritten(struct Jit* jit, uint32_t address, uint32_t size) {
+}
+
+const uint8_t* jitCodeMap(const struct Jit* jit) {
+	return NULL;
+}
+
+void jitFlush(struct Jit* jit) {
+}
+
+void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
+}
