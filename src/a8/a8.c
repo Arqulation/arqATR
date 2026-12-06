@@ -885,11 +885,33 @@ static inline void serialTicks(struct A8* a) {
 	}
 }
 
-// The cycles after this one, up to 103, in which POKEY stays quiet and no serial or tape byte is
-// due: nothing goes on in them but counting, until an I/O access (which may change the interrupt
-// line or what is due) calls them off
+// The next cycle with something of ANTIC's or the line's to do: the phantom player and missile
+// DMA (3-7), VSCROL, the display list interrupt and the NMIs (6-9), GTIA's mode at 16, a playfield
+// fetch past cycle 106, and the line's end
+static inline int nextEvent(const struct A8* a) {
+	int c = a->cycle + 1;
+	if (c <= 16) {
+		if (a->phantom && c <= 7) {
+			return c > 3 ? c : 3;
+		}
+		if (c <= 9) {
+			return c > 6 ? c : 6;
+		}
+		return 16;
+	}
+	for (c = c > 107 ? c : 107; c < LINE_CYCLES; c++) {
+		if (a->pfName[c - 1] | a->pfChar[c - 1]) {
+			return c;
+		}
+	}
+	return LINE_CYCLES;
+}
+
+// The cycles after this one, up to the next event, in which POKEY stays quiet and no serial or
+// tape byte is due: nothing goes on in them but counting, until an I/O access (which may change
+// the interrupt line or what is due) calls them off
 static inline int calmCycles(const struct A8* a) {
-	int calm = 103 - a->cycle;
+	int calm = nextEvent(a) - a->cycle - 1;
 	if (a->pokey.quiet < calm) {
 		calm = a->pokey.quiet;
 	}
@@ -917,8 +939,8 @@ static inline void tick(struct A8* a) {
 }
 
 static void tickFull(struct A8* a) {
-	if (a->cycle >= 16 && a->cycle < 103) {
-		// Cycles 17 to 103 have nothing of ANTIC's or the line's to look at
+	if (a->cycle + 1 < nextEvent(a)) {
+		// Nothing of ANTIC's or the line's to look at
 		a->cycle++;
 		pokeyLines(a);
 		a->calm = calmCycles(a);
