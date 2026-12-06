@@ -43,6 +43,12 @@ RDY (2600 WSYNC), HALT (Sally) and Suzy's bus requests are the bus's business: i
 runs the clocks the CPU is held for before the access happens, so the CPU core has no notion of
 being stopped.
 
+The Lynx's CPU only stops for a timer whose running out can be seen at once: the display's two,
+one that interrupts, and the serial port's clock while a byte is on the wire. The others are
+brought up to date when Mikey is next accessed and when a frame ends. A sound channel's steps are
+heard at their own ticks whenever they are counted. Fast hears a channel that steps above
+62.5 kHz as its mean level over each 16 µs.
+
 ## The reference for each console
 
 | Console | Behaves as | Second opinion | Documents |

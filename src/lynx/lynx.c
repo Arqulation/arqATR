@@ -33,6 +33,11 @@ struct Timer {
 	int8_t volume, output;
 	uint8_t feedback;
 	uint16_t shift;
+	// The level of it the mix has: its output, but for Fast's mean of a channel stepping faster
+	// than can be heard, which is summed (level by ticks) over the 16 µs up to cellAt
+	int8_t heard;
+	int32_t cellSum;
+	uint64_t cellAt;
 };
 
 struct Lynx {
@@ -59,8 +64,8 @@ struct Lynx {
 	// The earliest tick a timer runs out
 	uint64_t timerDue;
 	int soundLevel[2];
-	// A channel's output changed while the timers were brought up to now (mixed once they are)
-	bool mixDue;
+	// The tick of the clock the timers are being stepped for: a sound channel's step is heard then
+	uint64_t clockAt;
 	// Suzy: its address registers as bytes, the maths registers and the rest
 	uint8_t reg[0x30];
 	uint32_t abcd, efgh, jklm;
@@ -120,23 +125,107 @@ static void mix(struct Lynx* l) {
 	blipDelta2(&l->blip, at, left - l->soundLevel[0], right - l->soundLevel[1]);
 	l->soundLevel[0] = left;
 	l->soundLevel[1] = right;
+	for (int i = 8; i < 12; i++) {
+		l->timer[i].heard = l->timer[i].output;
+		l->timer[i].cellAt = 0;
+	}
 }
 
-// A channel's counter ran out: its 12-bit shift register steps, fed by the exclusive-or of the
-// taps FEEDBACK (and bit 7 of the control register) picks, and the output follows the new bit
-static void soundStep(struct Lynx* l, struct Timer* t) {
+// Fast hears a channel that steps more than once in this many ticks (16 µs: above 62.5 kHz) as
+// its mean level over each such stretch
+enum { SOUND_CELL = 256 };
+
+// A channel's level in the mix moves to level, at a tick
+static inline int hear(struct Lynx* l, const struct Timer* t, uint64_t at, int level) {
+	int channel = (int) (t - l->timer) - 8;
+	int delta = (level - t->heard) * 40;
+	int left = l->mstereo & (0x10 << channel) ? 0 : delta;
+	int right = l->mstereo & (0x01 << channel) ? 0 : delta;
+	blipDelta2(&l->blip, (uint32_t) ((at < l->frameStart ? l->frameStart : at) - l->frameStart), left, right);
+	l->soundLevel[0] += left;
+	l->soundLevel[1] += right;
+	return level;
+}
+
+// Fast's mean, up to a tick: each 16 µs behind it is heard at its mean level
+static void soundMean(struct Lynx* l, struct Timer* t, uint64_t at) {
+	if (at - t->cellAt > 2 * SOUND_CELL) {
+		// Nothing summed lately: the level since the 16 µs began is the output
+		t->cellAt = at & ~(uint64_t) (SOUND_CELL - 1);
+		t->cellSum = 0;
+	}
+	while (at / SOUND_CELL != t->cellAt / SOUND_CELL) {
+		uint64_t end = (t->cellAt | (SOUND_CELL - 1)) + 1;
+		int mean = (t->cellSum + t->output * (int) (end - t->cellAt) + SOUND_CELL / 2) >> 8;
+		if (mean != t->heard) {
+			t->heard = (int8_t) hear(l, t, end, mean);
+		}
+		t->cellSum = 0;
+		t->cellAt = end;
+	}
+	t->cellSum += t->output * (int) (at - t->cellAt);
+	t->cellAt = at;
+}
+
+// A mean left unfinished when the channel stopped stepping fast: the output is heard again
+static void soundSettle(struct Lynx* l, struct Timer* t) {
+	if (t->cellAt && l->ticks - t->cellAt > 2 * SOUND_CELL) {
+		if (t->heard != t->output) {
+			t->heard = (int8_t) hear(l, t, t->cellAt + SOUND_CELL, t->output);
+		}
+		t->cellAt = 0;
+	}
+}
+
+// A channel's counter ran out, steps times from the tick at, every ticks apart: each time its
+// 12-bit shift register steps, fed by the exclusive-or of the taps FEEDBACK (and bit 7 of the
+// control register) picks, and the output follows the new bit. Each step is heard at its own tick,
+// whenever it is counted.
+static void soundSteps(struct Lynx* l, struct Timer* t, uint64_t at, uint64_t every, uint64_t steps) {
 	// FEEDBACK's bits tap bits 0-5, 10 and 11 of the shift register
 	unsigned taps = (t->feedback & 0x3F) | (t->feedback & 0xC0) << 4 | (t->control & 0x80);
-	unsigned parity = (unsigned) __builtin_parity(t->shift & taps);
-	t->shift = (t->shift << 1 | (parity ^ 1)) & 0xFFF;
-	if (t->control & 0x20) {
-		// Integrate: the volume is added or taken away each step
-		int out = t->output + (t->shift & 1 ? t->volume : -t->volume);
-		t->output = out > 127 ? 127 : out < -128 ? -128 : out;
-	} else {
-		t->output = t->shift & 1 ? t->volume : -t->volume;
+	unsigned shift = t->shift;
+	int volume = t->volume;
+	bool integrate = t->control & 0x20;
+	bool mean = atrMode == ATR_FAST && every && every < SOUND_CELL;
+	for (; steps; steps--, at += every) {
+		if (mean) {
+			soundMean(l, t, at);
+		}
+		unsigned parity = (unsigned) __builtin_parity(shift & taps);
+		shift = (shift << 1 | (parity ^ 1)) & 0xFFF;
+		int out = shift & 1 ? volume : -volume;
+		if (integrate) {
+			// The volume is added or taken away each step
+			out += t->output;
+			out = out > 127 ? 127 : out < -128 ? -128 : out;
+		}
+		t->output = (int8_t) out;
+		if (!mean && out != t->heard) {
+			t->heard = (int8_t) hear(l, t, at, out);
+		}
 	}
-	l->mixDue = true;
+	t->shift = (uint16_t) shift;
+}
+
+// The chains: 0 to 2 to 4, and 1 to 3, 5, 7 and the four sound channels, back to 1
+static const int8_t linkedTimer[12] = { 2, 3, 4, 5, -1, 7, -1, 8, 9, 10, 11, 1 };
+
+// Whether the CPU needn't stop when timer i runs out: nothing it does then can be seen before
+// Mikey is next accessed or the frame ends, when all the timers are brought up to now (timersNow).
+// That leaves out the display's timers, one that interrupts, the serial port's clock while a byte
+// is on the wire, and one whose clock is carried on to any of those. A sound channel's steps are
+// heard at their own ticks whenever they are counted.
+static bool lazy(const struct Lynx* l, int i) {
+	for (;;) {
+		if (i == 0 || i == 2 || (i == 4 ? l->txBits != 0 : i < 8 && (l->timer[i].control & 0x80))) {
+			return false;
+		}
+		i = linkedTimer[i];
+		if (i < 0 || (l->timer[i].control & 7) != 7) {
+			return true;
+		}
+	}
 }
 
 // --- The display
@@ -212,11 +301,9 @@ static void timerUnderflow(struct Lynx* l, int i) {
 			l->frameDone = true;
 		}
 	} else {
-		soundStep(l, t);
+		soundSteps(l, t, l->clockAt, 0, 1);
 	}
-	// The chains: 0 to 2 to 4, and 1 to 3, 5, 7 and the four sound channels, back to 1
-	static const int8_t next[12] = { 2, 3, 4, 5, -1, 7, -1, 8, 9, 10, 11, 1 };
-	int linked = next[i];
+	int linked = linkedTimer[i];
 	if (linked >= 0 && (l->timer[linked].control & 7) == 7) {
 		timerClock(l, linked);
 	}
@@ -241,12 +328,24 @@ static void timerNow(struct Lynx* l, int i) {
 	struct Timer* t = &l->timer[i];
 	unsigned select = t->control & 7;
 	t->runsOut = UINT64_MAX;
+	if (i >= 8) {
+		soundSettle(l, t);
+	}
 	if (select == 7 || !(t->control & 8)) {
 		return;
 	}
 	uint64_t const period = (uint64_t) 16 << select;
 	uint64_t clocks = (l->ticks - t->last) >> (4 + select);
-	while (clocks) {
+	if (i >= 8 && (t->control & 0x10) && clocks > t->count && (l->timer[linkedTimer[i]].control & 7) != 7) {
+		// A sound channel that reloads and clocks no other timer: its steps in a row
+		uint64_t rest = clocks - (t->count + 1u);
+		uint64_t every = t->backup + 1u;
+		soundSteps(l, t, t->last + (t->count + 1u) * period, every * period, 1 + rest / every);
+		t->done = true;
+		t->borrowOut = !(rest % every);
+		t->count = (uint8_t) (t->backup - rest % every);
+		t->last += clocks * period;
+	} else while (clocks) {
 		if (t->done && !(t->control & 0x10)) {
 			t->last += clocks * period;
 			break;
@@ -260,6 +359,7 @@ static void timerNow(struct Lynx* l, int i) {
 		clocks -= t->count + 1u;
 		t->last += (t->count + 1u) * period;
 		t->count = 0;
+		l->clockAt = t->last;
 		timerClock(l, i);
 	}
 	if (!t->done || (t->control & 0x10)) {
@@ -271,13 +371,11 @@ static void timerNow(struct Lynx* l, int i) {
 static void timersDone(struct Lynx* l) {
 	uint64_t due = UINT64_MAX;
 	for (int i = 0; i < 12; i++) {
-		due = l->timer[i].runsOut < due ? l->timer[i].runsOut : due;
+		if (l->timer[i].runsOut < due && !lazy(l, i)) {
+			due = l->timer[i].runsOut;
+		}
 	}
 	l->timerDue = due;
-	if (l->mixDue) {
-		l->mixDue = false;
-		mix(l);
-	}
 }
 
 // All of them, for a look at their registers
@@ -292,7 +390,7 @@ static void timersNow(struct Lynx* l) {
 static void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
 		for (int i = 0; i < 12; i++) {
-			if (l->timer[i].runsOut <= l->ticks) {
+			if (l->timer[i].runsOut <= l->ticks && !lazy(l, i)) {
 				timerNow(l, i);
 			}
 		}
@@ -1135,6 +1233,8 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 				timersNow(l);
 				timers(l);
 				mikeyWrite(l, address, value);
+				// What it wrote may make a timer one the CPU stops for
+				timersDone(l);
 				return;
 			}
 		} else if (address == 0xFFF9) {
@@ -1338,6 +1438,8 @@ static void run(void* console, const struct AtrInput* input) {
 		lynxCpuStep(l, &l->cpu);
 		timers(l);
 	}
+	// The sound channels' steps up to here are this frame's
+	timersNow(l);
 	l->frameTicks = l->ticks - l->frameStart;
 	blipEnd(&l->blip, (uint32_t) l->frameTicks);
 	l->frameStart = l->ticks;
