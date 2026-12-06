@@ -1203,6 +1203,11 @@ static inline uint8_t peek(struct A8* a, uint16_t address) {
 
 static inline uint8_t anticRead(struct A8* a, uint16_t address) {
 	if (a->computer) {
+		// ANTIC sees what the CPU does but in $4000-$7FFF (the XE's banks, the XL's self test)
+		const uint8_t* page = a->page[address >> 8];
+		if (page && !(address >= 0x4000 && address < 0x8000)) {
+			return page[address & 0xFF];
+		}
 		return address >= 0xD000 && address < 0xD800 ? 0xFF : peekComputer(a, address, true);
 	}
 	return peek(a, address);
