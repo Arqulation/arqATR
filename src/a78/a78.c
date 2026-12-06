@@ -568,17 +568,22 @@ static void sound(struct A78* a, uint32_t at) {
 	}
 }
 
+// The clock on this line of the next thing that happens
+static inline int nextEvent(const struct A78* a) {
+	if (!a->dmaDone) {
+		return DMA_START;
+	}
+	if (a->soundStep < 2) {
+		return a->soundStep ? 340 : 114;
+	}
+	return LINE_CLOCKS;
+}
+
 // Runs the machine through clocks of MARIA's time
-static void advance(struct A78* a, int clocks) {
+static void advanceSlow(struct A78* a, int clocks) {
 	struct Maria* m = &a->maria;
 	while (clocks > 0) {
-		// To the next thing that happens on this line
-		int next = LINE_CLOCKS;
-		if (!a->dmaDone) {
-			next = DMA_START;
-		} else if (a->soundStep < 2) {
-			next = a->soundStep ? 340 : 114;
-		}
+		int next = nextEvent(a);
 		int step = next - a->lineClock < clocks ? next - a->lineClock : clocks;
 		a->lineClock += step;
 		clocks -= step;
@@ -659,6 +664,17 @@ static void advance(struct A78* a, int clocks) {
 			sound(a, a->line * LINE_CLOCKS + a->lineClock);
 		}
 	}
+}
+
+static inline void advance(struct A78* a, int clocks) {
+	if (a->lineClock + clocks < nextEvent(a) && !a->cart.pokeyAt) {
+		a->lineClock += clocks;
+		a->cycleClocks += clocks;
+		riotClocks(&a->riot, (uint32_t) (a->cycleClocks >> 2));
+		a->cycleClocks &= 3;
+		return;
+	}
+	advanceSlow(a, clocks);
 }
 
 // --- The bus
