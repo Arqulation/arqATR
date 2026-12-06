@@ -456,8 +456,7 @@ static void clock(struct A26* a) {
 		tiaSoundPhase1(&t->sound);
 		int level = tiaSoundLevel(&t->sound) + a26CartSound(a) * 600;
 		if (level != t->soundLevel) {
-			blipDelta(&a->blip, 0, t->frameClock, level - t->soundLevel);
-			blipDelta(&a->blip, 1, t->frameClock, level - t->soundLevel);
+			blipDelta2(&a->blip, t->frameClock, level - t->soundLevel, level - t->soundLevel);
 			t->soundLevel = level;
 		}
 		break;

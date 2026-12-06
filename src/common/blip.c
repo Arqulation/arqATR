@@ -71,6 +71,26 @@ void blipDelta(struct Blip* b, int channel, uint32_t clock, int delta) {
 	}
 }
 
+void blipDelta2(struct Blip* b, uint32_t clock, int left, int right) {
+	uint64_t at = b->offset + clock * b->factor;
+	uint32_t sample = (uint32_t) (at >> 32);
+	if ((!left && !right) || sample >= BLIP_CAPACITY) {
+		return;
+	}
+	uint32_t fraction = (uint32_t) at;
+	int phase = fraction >> (32 - 6);
+	int between = (fraction >> (32 - 6 - 8)) & 0xFF;
+	const int16_t* k0 = kernel[phase];
+	const int16_t* k1 = kernel[phase + 1];
+	int32_t* l = &b->buffer[0][sample];
+	int32_t* r = &b->buffer[1][sample];
+	for (int tap = 0; tap < BLIP_TAPS; tap++) {
+		int32_t weight = k0[tap] + (((k1[tap] - k0[tap]) * between) >> 8);
+		l[tap] += left * weight;
+		r[tap] += right * weight;
+	}
+}
+
 void blipEnd(struct Blip* b, uint32_t clocks) {
 	// offset counts from the first unread sample
 	b->offset += clocks * b->factor;

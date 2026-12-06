@@ -55,6 +55,8 @@ struct Lynx {
 	int line;
 	bool frameDone;
 	uint64_t frameStart, frameTicks;
+	// The earliest tick a self-clocked timer has a clock due (0 after a timer register write)
+	uint64_t timerDue;
 	int soundLevel[2];
 	// Suzy: its address registers as bytes, the maths registers and the rest
 	uint8_t reg[0x30];
@@ -92,7 +94,7 @@ struct Lynx {
 	uint32_t palette[16];
 	struct Blip blip;
 	bool noBoot;
-	// Derived from timer control/status. Kept last so older serialized states remain a prefix.
+	// Derived from timer controls; kept last so previous serialized states remain a prefix.
 	uint64_t timerMask;
 };
 
@@ -101,7 +103,7 @@ static void timerClock(struct Lynx* l, int i);
 static void timerMaskUpdate(struct Lynx* l, int i) {
 	struct Timer* t = &l->timer[i];
 	uint64_t bit = 1ull << i;
-	if ((t->control & 8) && (t->control & 7) != 7 && (!t->done || (t->control & 0x10))) {
+	if ((t->control & 8) && (t->control & 7) != 7) {
 		l->timerMask |= bit;
 	} else {
 		l->timerMask &= ~bit;
@@ -136,13 +138,10 @@ static void mix(struct Lynx* l) {
 		}
 	}
 	uint32_t at = (uint32_t) (l->ticks - l->frameStart);
-	for (int side = 0; side < 2; side++) {
-		int value = level[side] * 40;
-		if (value != l->soundLevel[side]) {
-			blipDelta(&l->blip, side, at, value - l->soundLevel[side]);
-			l->soundLevel[side] = value;
-		}
-	}
+	int left = level[0] * 40, right = level[1] * 40;
+	blipDelta2(&l->blip, at, left - l->soundLevel[0], right - l->soundLevel[1]);
+	l->soundLevel[0] = left;
+	l->soundLevel[1] = right;
 }
 
 // A channel's counter ran out: its 12-bit shift register steps, fed by the exclusive-or of the
@@ -214,9 +213,6 @@ static void timerUnderflow(struct Lynx* l, int i) {
 	t->done = true;
 	t->borrowOut = true;
 	t->count = t->control & 0x10 ? t->backup : 0;
-	if (!(t->control & 0x10)) {
-		l->timerMask &= ~(1ull << i);
-	}
 	if (i < 8) {
 		// Timer 4 is the serial port's clock and interrupts through it
 		if ((t->control & 0x80) && i != 4) {
@@ -270,17 +266,22 @@ static void timerClock(struct Lynx* l, int i) {
 
 // Brings the timers with their own clocks up to now
 static void timers(struct Lynx* l) {
-	uint64_t active = l->timerMask;
-	while (active) {
-		int i = timerFirst(active);
-		active &= active - 1;
-		struct Timer* t = &l->timer[i];
-		unsigned select = t->control & 7;
-		uint64_t period = (uint64_t) 16 << select;
-		while (l->ticks - t->last >= period) {
-			t->last += period;
-			timerClock(l, i);
+	if (l->ticks >= l->timerDue) {
+		uint64_t due = UINT64_MAX;
+		uint64_t active = l->timerMask;
+		while (active) {
+			int i = timerFirst(active);
+			active &= active - 1;
+			struct Timer* t = &l->timer[i];
+			unsigned select = t->control & 7;
+			uint64_t period = (uint64_t) 16 << select;
+			while (l->ticks - t->last >= period) {
+				t->last += period;
+				timerClock(l, i);
+			}
+			due = t->last + period < due ? t->last + period : due;
 		}
+		l->timerDue = due;
 	}
 	bool serial = ((l->serctl & 0x80) && !l->txWaiting) || ((l->serctl & 0x40) && l->rxReady);
 	l->cpu.irq = l->irqs | (serial ? 0x10 : 0);
@@ -978,6 +979,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				return;
 			}
 		}
+		l->timerDue = 0;
 		switch (reg) {
 		case 0:
 			t->backup = value;
@@ -996,13 +998,8 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 			t->last = l->ticks;
 			break;
 		default:
-			if ((t->control & 8) && (t->control & 7) != 7 && t->done && !(t->control & 0x10)) {
-				uint64_t period = (uint64_t) 16 << (t->control & 7);
-				t->last += (l->ticks - t->last) / period * period;
-			}
 			t->done = value & 8;
 			t->borrowOut = value & 1;
-			timerMaskUpdate(l, i);
 			break;
 		}
 		return;
@@ -1145,6 +1142,7 @@ static void power(struct Lynx* l) {
 	memset(&l->cpu, 0, sizeof(l->cpu));
 	memset(l->ram, 0xFF, sizeof(l->ram));
 	memset(l->timer, 0, sizeof(l->timer));
+	l->timerDue = 0;
 	l->timerMask = 0;
 	memset(l->reg, 0, sizeof(l->reg));
 	l->mapctl = 0;
@@ -1366,8 +1364,17 @@ static int audio(void* console, int16_t* samples, int max) {
 	return blipRead(&l->blip, samples, max);
 }
 
+// The rate the display's timers are set to: timer 0 counts a line's ticks and timer 2, clocked by
+// timer 0, a frame's lines; each runs out after its reload value plus one counts. Measured frames come
+// out a few ticks longer or shorter.
 static double fps(void* console) {
 	struct Lynx* l = console;
+	const struct Timer* lines = &l->timer[0];
+	const struct Timer* frame = &l->timer[2];
+	unsigned const select = lines->control & 7;
+	if ((lines->control & 0x18) == 0x18 && select != 7 && (frame->control & 0x18) == 0x18 && (frame->control & 7) == 7) {
+		return 16000000.0 / ((double) (frame->backup + 1) * (lines->backup + 1) * (16u << select));
+	}
 	return l->frameTicks ? 16000000.0 / l->frameTicks : 60.0;
 }
 
@@ -1375,7 +1382,7 @@ static size_t stateSize(void* console) {
 	return sizeof(struct Lynx);
 }
 
-_Static_assert(offsetof(struct Lynx, timerMask) + sizeof(uint64_t) == sizeof(struct Lynx), "timer cache must stay last");
+_Static_assert(offsetof(struct Lynx, timerMask) + sizeof(uint64_t) == sizeof(struct Lynx), "timer mask must stay last");
 
 static bool stateSave(void* console, uint8_t* data) {
 	memcpy(data, console, sizeof(struct Lynx));
@@ -1392,7 +1399,6 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(l, data, size);
 	l->cart = cart;
 	if (size == oldSize) {
-		// Older states have no derived timer mask; rebuild it from the serialized timer registers.
 		l->timerMask = 0;
 		for (int i = 0; i < 12; i++) {
 			timerMaskUpdate(l, i);
