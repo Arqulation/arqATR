@@ -111,6 +111,16 @@ static bool fastChannel(const struct Pokey* p, int i) {
 	return i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
 }
 
+// Whether nothing can hear or see a channel's counter run out: no volume, no interrupt, and none of
+// the high-pass filter, the serial clock or two-tone taking its borrows
+static bool unheard(const struct Pokey* p, int i) {
+	static const uint8_t irq[4] = { 0x01, 0x02, 0x00, 0x04 };
+	uint8_t clock = p->skctl & 0x60;
+	return !(p->audc[i] & 15) && !(irq[i] & p->irqen) && !(i == 2 && (p->audctl & AUDCTL_HP1))
+		&& !(i == 3 && (p->audctl & AUDCTL_HP2)) && !((p->skctl & 8) && i < 2)
+		&& !(p->serialBaud && ((i == 1 && clock == 0x60) || (i == 3 && (clock == 0x20 || clock == 0x40))));
+}
+
 static bool counting(const struct Pokey* p, int i) {
 	bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
 	return !joinedHigh && !(i >= 2 && (p->skctl & 0x10));
@@ -178,6 +188,303 @@ static uint32_t jump(uint32_t v, uint32_t steps, const uint32_t* seq, const uint
 	return i == STUCK ? v : seq[(i + steps % period) % period];
 }
 
+// A channel nothing hears (with its partner, if joined) doesn't end quiet cycles: it runs out unseen,
+// and pay() works out where it got to, its output flip-flop included
+static bool lazy(const struct Pokey* p, int i) {
+	if (!unheard(p, i) || (i >= 2 && (p->skctl & 0x10))) {
+		return false;
+	}
+	return !(p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34)) || unheard(p, i ^ 1);
+}
+
+static uint8_t lazyChannels(const struct Pokey* p) {
+	uint8_t mask = 0;
+	for (int i = 0; i < 4; i++) {
+		mask |= (uint8_t) (lazy(p, i) << i);
+	}
+	return mask;
+}
+
+// The owed cycles as the lazy channels see them: the generators and the base clock's divider as
+// they were when the owed cycles began (cycle t of them is the t-th step on), and each channel's
+// last pulse among them (0 none)
+struct Lazy {
+	uint32_t poly17, poly9, poly5, poly4;
+	uint32_t div, period;
+	uint32_t last[4];
+};
+
+// A lazy channel or joined pair: the cycles it has been run through, and once it has gone from one
+// reload of its own to the next, how long that took and its pulses in it (channel, cycles on)
+enum { LAZY_PULSES = 260 };
+
+struct LazyGroup {
+	int lo, hi;
+	uint32_t cur, mark, phase, span;
+	bool recording;
+	uint16_t count;
+	uint8_t chan[LAZY_PULSES];
+	uint32_t at[LAZY_PULSES];
+};
+
+static uint32_t lazyPoly(const struct Lazy* z, uint32_t v, uint32_t t, const uint32_t* seq, const uint32_t* at, uint32_t period) {
+	return z->period ? jump(v, t, seq, at, period) : v;
+}
+
+static bool lazyGate(const struct Lazy* z, uint8_t c, uint32_t t) {
+	return (c & 0x80) || (lazyPoly(z, z->poly5, t, poly5Seq, poly5At, POLY5) & 1);
+}
+
+static bool lazyBit(const struct Pokey* p, const struct Lazy* z, uint8_t c, uint32_t t) {
+	if (c & 0x40) {
+		return lazyPoly(z, z->poly4, t, poly4Seq, poly4At, POLY4) & 1;
+	}
+	if (p->audctl & AUDCTL_POLY9) {
+		return lazyPoly(z, z->poly9, t, poly9Seq, poly9At, POLY9) & 1;
+	}
+	return lazyPoly(z, z->poly17, t, poly17Seq, poly17At, POLY17) >> 8 & 1;
+}
+
+// Base clock ticks in cycles (from, to], and the cycle of the n-th one after from
+static uint32_t lazyTicks(const struct Lazy* z, uint32_t from, uint32_t to) {
+	return z->period ? (z->div + to) / z->period - (z->div + from) / z->period : 0;
+}
+
+static uint32_t lazyTick(const struct Lazy* z, uint32_t from, uint32_t n) {
+	if (!z->period) {
+		return UINT32_MAX;
+	}
+	return from + z->period - (z->div + from) % z->period + (n - 1) * z->period;
+}
+
+static void lazyPulse(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, int i, uint32_t t) {
+	uint8_t c = p->audc[i];
+	if (lazyGate(z, c, t)) {
+		p->output[i] = c & 0x20 ? !p->output[i] : lazyBit(p, z, c, t);
+	}
+	z->last[i] = t;
+	if (g->recording) {
+		if (g->count < LAZY_PULSES) {
+			g->chan[g->count] = (uint8_t) i;
+			g->at[g->count] = t - g->mark;
+		}
+		g->count++;
+	}
+}
+
+// When a channel's borrow comes or its counter runs out
+static uint32_t lazyDue(const struct Pokey* p, const struct Lazy* z, const struct LazyGroup* g, int i) {
+	if (p->borrow[i]) {
+		return g->cur + p->borrow[i];
+	}
+	if (i != g->lo) {
+		return UINT32_MAX;
+	}
+	uint32_t n = p->counter[i] > 1 ? (uint32_t) p->counter[i] : 1;
+	return fastChannel(p, i) ? g->cur + n : lazyTick(z, g->cur, n);
+}
+
+// Counting up to a cycle before anything is due
+static void lazyCount(struct Pokey* p, const struct Lazy* z, struct LazyGroup* g, uint32_t t) {
+	uint32_t n = t - g->cur;
+	for (int i = g->lo; i <= g->hi; i++) {
+		if (p->borrow[i]) {
+			p->borrow[i] -= (uint8_t) n;
+		} else if (i == g->lo) {
+			p->counter[i] -= (int32_t) (fastChannel(p, i) ? n : lazyTicks(z, g->cur, t));
+		}
+	}
+	g->cur = t;
+}
+
+// A cycle in which something is due, as pokeyFullCycle has it; true when the group reloaded itself
+static bool lazyCycle(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint32_t t) {
+	lazyCount(p, z, g, t - 1);
+	bool pair = g->hi != g->lo;
+	uint8_t reloaded = 0;
+	bool whole = false;
+	for (int i = g->hi; i >= g->lo; i--) {
+		if (!p->borrow[i] || --p->borrow[i]) {
+			continue;
+		}
+		reloaded |= (uint8_t) (1 << i);
+		lazyPulse(p, z, g, i, t);
+		if (pair && i == g->lo) {
+			p->counter[i] = fastChannel(p, i) ? 253 : 256;
+			if (!p->borrow[g->hi] && --p->counter[g->hi] <= 0) {
+				p->borrow[g->hi] = 3;
+			}
+		} else {
+			p->counter[i] = p->audfNow[i] + 1;
+			if (pair) {
+				p->counter[g->lo] = p->audfNow[g->lo] + 1;
+				p->borrow[g->lo] = 0;
+				reloaded |= (uint8_t) (1 << g->lo);
+			}
+			whole = true;
+		}
+	}
+	bool base = z->period && (z->div + t) % z->period == 0;
+	if (!p->borrow[g->lo] && (fastChannel(p, g->lo) || base) && !(reloaded >> g->lo & 1)
+		&& --p->counter[g->lo] <= 0) {
+		p->borrow[g->lo] = 3;
+	}
+	g->cur = t;
+	return whole;
+}
+
+// Of m periods' pulses sampled from cycle t0 on, a period apart, those the 5-bit generator lets
+// through; its samples come round every 31
+static uint32_t lazyGated(const struct Lazy* z, uint32_t t0, uint32_t span, uint32_t m) {
+	uint32_t i = poly5At[z->poly5];
+	if (!z->period || i == STUCK) {
+		return z->poly5 & 1 ? m : 0;
+	}
+	uint32_t step = span % POLY5, at = (i + t0) % POLY5, count = 0, part = 0;
+	for (uint32_t j = 0; j < POLY5 && j < m; j++) {
+		if (j == m % POLY5) {
+			part = count;
+		}
+		count += poly5Seq[at] & 1;
+		at = (at + step) % POLY5;
+	}
+	if (m < POLY5) {
+		return count;
+	}
+	return m / POLY5 * count + (m % POLY5 ? part : 0);
+}
+
+// m whole periods from the cycle the group is at: it ends up as it is, but for its output flip-flops
+static void lazySkip(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint32_t m) {
+	uint32_t const t0 = g->cur, span = g->span;
+	for (int i = g->lo; i <= g->hi; i++) {
+		uint32_t n = 0, lastAt = 0;
+		for (int k = 0; k < g->count; k++) {
+			if (g->chan[k] == i) {
+				n++;
+				lastAt = g->at[k];
+			}
+		}
+		if (!n) {
+			continue;
+		}
+		uint8_t c = p->audc[i];
+		uint32_t last = t0 + (m - 1) * span + lastAt;
+		z->last[i] = last;
+		if (c & 0x80) {
+			if (!(c & 0x20)) {
+				p->output[i] = lazyBit(p, z, c, last);
+			} else if (m * n & 1) {
+				p->output[i] = !p->output[i];
+			}
+		} else if (c & 0x20) {
+			uint32_t gated = 0;
+			for (int k = 0; k < g->count; k++) {
+				if (g->chan[k] == i) {
+					gated += lazyGated(z, t0 + g->at[k], span, m);
+				}
+			}
+			if (gated & 1) {
+				p->output[i] = !p->output[i];
+			}
+		} else {
+			// The last pulse let through sets it
+			bool found = false;
+			for (uint32_t j = m; j-- > (m > POLY5 ? m - POLY5 : 0) && !found;) {
+				for (int k = g->count; k-- > 0 && !found;) {
+					uint32_t t = t0 + j * span + g->at[k];
+					if (g->chan[k] == i && lazyGate(z, c, t)) {
+						p->output[i] = lazyBit(p, z, c, t);
+						found = true;
+					}
+				}
+			}
+		}
+	}
+	g->cur = t0 + m * span;
+}
+
+static void lazyRun(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint32_t to) {
+	for (;;) {
+		uint32_t t = UINT32_MAX;
+		for (int i = g->lo; i <= g->hi; i++) {
+			uint32_t due = lazyDue(p, z, g, i);
+			t = due < t ? due : t;
+		}
+		if (t > to) {
+			lazyCount(p, z, g, to);
+			return;
+		}
+		if (!lazyCycle(p, z, g, t)) {
+			continue;
+		}
+		// A reload of its own at the same point of the base clock as the last: from here it goes as
+		// it did from that one
+		uint32_t phase = z->period && !fastChannel(p, g->lo) ? (z->div + t) % z->period : 0;
+		if (g->recording && g->count <= LAZY_PULSES && phase == g->phase) {
+			g->span = t - g->mark;
+		}
+		g->recording = false;
+		g->phase = phase;
+		if (g->span) {
+			if ((to - t) / g->span) {
+				lazySkip(p, z, g, (to - t) / g->span);
+			}
+		} else {
+			g->mark = t;
+			g->count = 0;
+			g->recording = true;
+		}
+	}
+}
+
+// The lazy channels through the owed cycles. Channels 3 and 4 go first: each pulse of theirs
+// latches channel 1's or 2's output into its high-pass flip-flop
+static void payLazy(struct Pokey* p, uint8_t mask, uint32_t cycles) {
+	struct Lazy z = { .poly17 = p->poly17, .poly9 = p->poly9, .poly5 = p->poly5, .poly4 = p->poly4 };
+	if (p->skctl & 3) {
+		z.period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
+		z.div = p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64;
+	}
+	struct LazyGroup groups[4];
+	int of[4] = { -1, -1, -1, -1 }, count = 0;
+	for (int i = 0; i < 4; i++) {
+		if (!(mask >> i & 1) || of[i] >= 0) {
+			continue;
+		}
+		struct LazyGroup* g = &groups[count];
+		g->lo = g->hi = i;
+		if (!(i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34))) {
+			g->hi = i + 1;
+			of[i + 1] = count;
+		}
+		of[i] = count++;
+		g->cur = g->span = g->phase = 0;
+		g->recording = false;
+	}
+	for (int i = 2; i < 4; i++) {
+		if (of[i] >= 0 && groups[of[i]].lo == i) {
+			lazyRun(p, &z, &groups[of[i]], cycles);
+		}
+	}
+	int first = z.last[3] && (!z.last[2] || z.last[3] < z.last[2]) ? 1 : 0;
+	for (int k = 0; k < 2; k++) {
+		int i = first ^ k;
+		if (!z.last[i + 2]) {
+			continue;
+		}
+		if (of[i] >= 0) {
+			lazyRun(p, &z, &groups[of[i]], z.last[i + 2] - 1);
+		}
+		p->highpass[i] = p->output[i];
+	}
+	for (int i = 0; i < 2; i++) {
+		if (of[i] >= 0 && groups[of[i]].lo == i) {
+			lazyRun(p, &z, &groups[of[i]], cycles);
+		}
+	}
+}
+
 // The counting owed for the quiet cycles gone by; a counter waiting out its borrow doesn't count,
 // and every wait that was under way is that many cycles shorter
 static void pay(struct Pokey* p) {
@@ -185,6 +492,10 @@ static void pay(struct Pokey* p) {
 		return;
 	}
 	uint32_t const cycles = p->owedCycles;
+	uint8_t const lazyMask = lazyChannels(p);
+	if (lazyMask) {
+		payLazy(p, lazyMask, cycles);
+	}
 	uint32_t base = 0;
 	if (p->skctl & 3) {
 		p->poly17 = jump(p->poly17, cycles, poly17Seq, poly17At, POLY17);
@@ -198,9 +509,9 @@ static void pay(struct Pokey* p) {
 	}
 	uint8_t const owed = (uint8_t) (cycles < 255 ? cycles : 255);
 	for (int i = 0; i < 4; i++) {
-		if (p->borrow[i]) {
+		if (p->borrow[i] && !(lazyMask >> i & 1)) {
 			p->borrow[i] -= owed;
-		} else if (counting(p, i)) {
+		} else if (!(lazyMask >> i & 1) && counting(p, i)) {
 			p->counter[i] -= fastChannel(p, i) ? (int32_t) cycles : (int32_t) base;
 		}
 		if (p->audfWait[i]) {
@@ -238,9 +549,13 @@ static uint16_t quietCycles(const struct Pokey* p) {
 			quiet = waits[i] - 1u < quiet ? waits[i] - 1u : quiet;
 		}
 	}
+	uint8_t const lazyMask = lazyChannels(p);
 	for (int i = 0; i < 4; i++) {
 		if (p->audfWait[i]) {
 			quiet = p->audfWait[i] - 1u < quiet ? p->audfWait[i] - 1u : quiet;
+		}
+		if (lazyMask >> i & 1) {
+			continue;
 		}
 		if (p->borrow[i]) {
 			quiet = p->borrow[i] - 1u < quiet ? p->borrow[i] - 1u : quiet;
