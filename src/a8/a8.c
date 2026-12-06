@@ -365,6 +365,17 @@ static void fourColourTable(void) {
 	}
 }
 
+// A byte's 4, 8 or 16 colour clocks, each size copied as a whole
+static inline void copyClocks(uint8_t* to, const uint8_t* from, int count) {
+	if (count == 4) {
+		memcpy(to, from, 4);
+	} else if (count == 8) {
+		memcpy(to, from, 8);
+	} else {
+		memcpy(to, from, 16);
+	}
+}
+
 static void playfield(struct A8* a, struct Playfield* pf) {
 	struct Antic* n = &a->antic;
 	memset(pf->reg, COLBK, sizeof(pf->reg));
@@ -494,9 +505,9 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 		}
 		// The GTIA modes read the same bits four at a time
 		if (x >= from && x + perByte <= to && x + perByte <= 228) {
-			memcpy(&pf->reg[x], regs, (size_t) perByte);
+			copyClocks(&pf->reg[x], regs, perByte);
 			if (pf->hiresLine) {
-				memcpy(&pf->hires[x], fine, (size_t) perByte);
+				copyClocks(&pf->hires[x], fine, perByte);
 				pf->value[x] = pf->value[x + 1] = byte >> 4;
 				pf->value[x + 2] = pf->value[x + 3] = byte & 15;
 			}
