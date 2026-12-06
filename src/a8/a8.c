@@ -2221,6 +2221,7 @@ static void run(void* console, const struct AtrInput* input) {
 		a->holdStart--;
 	}
 	a->frameDone = false;
+	a->pokey.fast = atrMode == ATR_FAST;
 	static long trace = -1;
 	if (trace < 0) {
 		trace = getenv("ATR_TRACE") ? atol(getenv("ATR_TRACE")) : 0;

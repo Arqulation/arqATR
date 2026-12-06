@@ -534,7 +534,7 @@ static void pay(struct Pokey* p) {
 	}
 	uint32_t const cycles = p->owedCycles;
 	uint8_t const lazyMask = lazyChannels(p);
-	if (lazyMask) {
+	if (lazyMask && !p->fast) {
 		payLazy(p, lazyMask, cycles);
 	}
 	uint32_t base = 0;
@@ -717,10 +717,11 @@ void pokeyFullCycle(struct Pokey* p) {
 		}
 		reloaded |= 0x0C;
 	}
+	uint8_t const still = p->fast ? lazyChannels(p) : 0;
 	for (int i = 0; i < 4; i++) {
 		bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
 		bool fast = i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
-		if (joinedHigh || p->borrow[i] || !(fast || base) || (reloaded >> i & 1)) {
+		if (joinedHigh || p->borrow[i] || !(fast || base) || (reloaded >> i & 1) || (still >> i & 1)) {
 			continue;
 		}
 		if (--p->counter[i] <= 0) {

@@ -56,6 +56,8 @@ struct Pokey {
 	// jump, the dividers and counters add up)
 	uint16_t quiet;
 	uint16_t owedCycles;
+	// Fast (the console sets it): channels nothing hears stand still
+	bool fast;
 };
 
 static inline void pokeyQuietCycle(struct Pokey* p) {
