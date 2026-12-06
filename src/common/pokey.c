@@ -3,23 +3,26 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pokey.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 enum { AUDCTL_POLY9 = 0x80, AUDCTL_CH1_FAST = 0x40, AUDCTL_CH3_FAST = 0x20, AUDCTL_JOIN_12 = 0x10,
 	AUDCTL_JOIN_34 = 0x08, AUDCTL_HP1 = 0x04, AUDCTL_HP2 = 0x02, AUDCTL_15KHZ = 0x01 };
 
-static bool polyTables(void);
+// The generators' periods; the 17-bit one's place past its sequence is where it sticks at all ones
+enum { POLY17 = (1 << 17) - 1, POLY9 = (1 << 9) - 1, POLY5 = 31, POLY4 = 15, STUCK = 0xFFFFFFFF,
+	POLY17_STUCK = POLY17 };
+
+static void polyTables(void);
+static uint32_t poly17On(uint32_t at, uint32_t steps);
+static uint8_t poly17High(uint32_t at);
 
 void pokeyReset(struct Pokey* p) {
-	if (!polyTables()) {
-		abort();
-	}
+	polyTables();
 	uint8_t pot[8];
 	memcpy(pot, p->pot, sizeof(pot));
 	memset(p, 0, sizeof(*p));
 	memcpy(p->pot, pot, sizeof(pot));
-	p->poly17 = 0x1FFFF;
+	p->poly17 = POLY17_STUCK;
 	p->poly9 = 0x1FF;
 	p->poly5 = 0x1F;
 	p->poly4 = 0x0F;
@@ -53,7 +56,7 @@ static void pulse(struct Pokey* p, int i) {
 		} else if (c & 0x40) {
 			p->output[i] = p->poly4 & 1;
 		} else {
-			p->output[i] = p->audctl & AUDCTL_POLY9 ? p->poly9 & 1 : p->poly17 >> 8 & 1;
+			p->output[i] = p->audctl & AUDCTL_POLY9 ? p->poly9 & 1 : poly17High(p->poly17) & 1;
 		}
 	}
 	if (i == 2) {
@@ -74,7 +77,7 @@ static void stepPolys(struct Pokey* p) {
 	p->poly4 = p->poly4 >> 1 | ((p->poly4 ^ p->poly4 >> 1) & 1) << 3;
 	p->poly5 = p->poly5 >> 1 | ((p->poly5 ^ p->poly5 >> 2) & 1) << 4;
 	p->poly9 = (p->poly9 >> 1) + (~((p->poly9 << 8) ^ (p->poly9 << 3)) & 0x100);
-	p->poly17 = (p->poly17 >> 1) + (~((p->poly17 << 16) ^ (p->poly17 << 11)) & 0x10000);
+	p->poly17 = poly17On(p->poly17, 1);
 }
 
 // The serial output line: the start bit (space), the data bits low first, then mark
@@ -128,11 +131,10 @@ static bool counting(const struct Pokey* p, int i) {
 
 // The generators' sequences, each state's place in its own, for jumping a generator on by many
 // steps: all four have every state in one cycle but the one they stick at (all ones for the 9- and
-// 17-bit ones, which are XNOR; zero for the 4- and 5-bit ones)
-enum { POLY17 = (1 << 17) - 1, POLY9 = (1 << 9) - 1, POLY5 = 31, POLY4 = 15, STUCK = 0xFFFFFFFF };
+// 17-bit ones, which are XNOR; zero for the 4- and 5-bit ones). The 17-bit one is kept as its place
 
-static uint32_t* poly17Seq;
-static uint32_t* poly17At;
+// What the 17-bit one shows (bits 8-15) is its bit 8 at its place and the seven after
+static uint8_t poly17Bits[(POLY17 + 8) / 8 + 2];
 static uint32_t poly9Seq[POLY9], poly9At[512], poly5Seq[POLY5], poly5At[32], poly4Seq[POLY4], poly4At[16];
 
 static uint32_t step17(uint32_t v) {
@@ -163,24 +165,32 @@ static void polyTable(uint32_t (*step)(uint32_t), uint32_t start, uint32_t perio
 	}
 }
 
-static bool polyTables(void) {
-	if (poly17Seq) {
-		return true;
+static void polyTables(void) {
+	static bool made;
+	if (made) {
+		return;
 	}
-	uint32_t* seq = malloc(POLY17 * sizeof(uint32_t));
-	uint32_t* at = malloc((POLY17 + 1) * sizeof(uint32_t));
-	if (!seq || !at) {
-		free(seq);
-		free(at);
-		return false;
+	uint32_t v = 0;
+	for (uint32_t i = 0; i < POLY17 + 8; i++) {
+		poly17Bits[i >> 3] |= (uint8_t) ((v >> 8 & 1) << (i & 7));
+		v = step17(v);
 	}
-	polyTable(step17, 0, POLY17, seq, at, POLY17 + 1);
 	polyTable(step9, 0, POLY9, poly9Seq, poly9At, POLY9 + 1);
 	polyTable(step5, 1, POLY5, poly5Seq, poly5At, POLY5 + 1);
 	polyTable(step4, 1, POLY4, poly4Seq, poly4At, POLY4 + 1);
-	poly17At = at;
-	poly17Seq = seq;
-	return true;
+	made = true;
+}
+
+static uint32_t poly17On(uint32_t at, uint32_t steps) {
+	return at == POLY17_STUCK ? at : (uint32_t) ((at + (uint64_t) steps) % POLY17);
+}
+
+static uint8_t poly17High(uint32_t at) {
+	if (at == POLY17_STUCK) {
+		return 0xFF;
+	}
+	uint32_t const pair = poly17Bits[at >> 3] | (uint32_t) poly17Bits[(at >> 3) + 1] << 8;
+	return (uint8_t) (pair >> (at & 7));
 }
 
 static uint32_t jump(uint32_t v, uint32_t steps, const uint32_t* seq, const uint32_t* at, uint32_t period) {
@@ -242,7 +252,7 @@ static bool lazyBit(const struct Pokey* p, const struct Lazy* z, uint8_t c, uint
 	if (p->audctl & AUDCTL_POLY9) {
 		return lazyPoly(z, z->poly9, t, poly9Seq, poly9At, POLY9) & 1;
 	}
-	return lazyPoly(z, z->poly17, t, poly17Seq, poly17At, POLY17) >> 8 & 1;
+	return poly17High(z->period ? poly17On(z->poly17, t) : z->poly17) & 1;
 }
 
 // Base clock ticks in cycles (from, to], and the cycle of the n-th one after from
@@ -529,7 +539,7 @@ static void pay(struct Pokey* p) {
 	}
 	uint32_t base = 0;
 	if (p->skctl & 3) {
-		p->poly17 = jump(p->poly17, cycles, poly17Seq, poly17At, POLY17);
+		p->poly17 = poly17On(p->poly17, cycles);
 		p->poly9 = (uint16_t) jump(p->poly9, cycles, poly9Seq, poly9At, POLY9);
 		p->poly5 = (uint8_t) jump(p->poly5, cycles, poly5Seq, poly5At, POLY5);
 		p->poly4 = (uint8_t) jump(p->poly4, cycles, poly4Seq, poly4At, POLY4);
@@ -778,7 +788,7 @@ uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
 			}
 			fill = (uint8_t) (0xFFE00 >> p->shutOff);
 		}
-		return (uint8_t) ~(p->audctl & AUDCTL_POLY9 ? p->poly9 : p->poly17 >> 8) | fill;
+		return (uint8_t) ~(p->audctl & AUDCTL_POLY9 ? p->poly9 : poly17High(p->poly17)) | fill;
 	}
 	case 13:
 		return p->serin;

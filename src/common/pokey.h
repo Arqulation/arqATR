@@ -13,7 +13,7 @@
 
 struct Pokey {
 	uint8_t audf[4], audc[4], audctl, skctl, irqen, irqst;
-	// The polynomial counters' shift registers
+	// The polynomial counters' shift registers (the 17-bit one's as its place in its sequence)
 	uint32_t poly17;
 	uint16_t poly9;
 	uint8_t poly5, poly4;
