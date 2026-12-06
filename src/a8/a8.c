@@ -501,8 +501,7 @@ static void sound(struct A8* a) {
 	int level = a->pokey.level * 500 + (a->speaker ? 4000 : 0);
 	if (level != a->soundLevel) {
 		uint32_t at = (uint32_t) (a->antic.line * LINE_CYCLES + a->cycle);
-		blipDelta(&a->blip, 0, at, level - a->soundLevel);
-		blipDelta(&a->blip, 1, at, level - a->soundLevel);
+		blipDelta2(&a->blip, at, level - a->soundLevel, level - a->soundLevel);
 		a->soundLevel = level;
 	}
 }

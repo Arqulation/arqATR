@@ -528,8 +528,7 @@ static void showLine(struct A78* a, int line, int end) {
 static void sound(struct A78* a, uint32_t at) {
 	int level = tiaSoundLevel(&a->tia) + a->pokey.level * 300;
 	if (level != a->soundLevel) {
-		blipDelta(&a->blip, 0, at, level - a->soundLevel);
-		blipDelta(&a->blip, 1, at, level - a->soundLevel);
+		blipDelta2(&a->blip, at, level - a->soundLevel, level - a->soundLevel);
 		a->soundLevel = level;
 	}
 }

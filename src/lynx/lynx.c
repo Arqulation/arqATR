@@ -113,13 +113,10 @@ static void mix(struct Lynx* l) {
 		}
 	}
 	uint32_t at = (uint32_t) (l->ticks - l->frameStart);
-	for (int side = 0; side < 2; side++) {
-		int value = level[side] * 40;
-		if (value != l->soundLevel[side]) {
-			blipDelta(&l->blip, side, at, value - l->soundLevel[side]);
-			l->soundLevel[side] = value;
-		}
-	}
+	int left = level[0] * 40, right = level[1] * 40;
+	blipDelta2(&l->blip, at, left - l->soundLevel[0], right - l->soundLevel[1]);
+	l->soundLevel[0] = left;
+	l->soundLevel[1] = right;
 }
 
 // A channel's counter ran out: its 12-bit shift register steps, fed by the exclusive-or of the
