@@ -77,6 +77,12 @@ cmake --build build
 The `arqulators` submodule is Arqulators, the code the Arqulation emulators share: here `libretro.h`, the
 libretro core's options and files, and `retrorun`, which runs any libretro core headless.
 
+`atrrun --host-stats <game> [frames]` reports wall-clock time, host frames per second, and the
+workload's speed as a multiple of emulated real time. For example, `1.00x real time` means the
+runner processed one emulated second per wall-clock second; less than `1.00x` means it could not
+keep up. This is maximum headless throughput, not frontend frame pacing. Use the normal `atrrun`
+for this measurement; `atrrun-profiled` adds profiling overhead and is for identifying hot paths.
+
 ### Profiling the core
 
 On GCC/Linux, CMake also builds `atrrun-profiled` against a separate `-pg`-instrumented copy of

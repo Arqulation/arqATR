@@ -6,6 +6,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+static double monotonicSeconds(void) {
+#ifdef _WIN32
+	static LARGE_INTEGER frequency;
+	LARGE_INTEGER now;
+	if (!frequency.QuadPart) {
+		QueryPerformanceFrequency(&frequency);
+	}
+	QueryPerformanceCounter(&now);
+	return (double) now.QuadPart / frequency.QuadPart;
+#else
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec + now.tv_nsec * 1e-9;
+#endif
+}
 
 // atrrun [options] <game> [frames]: runs a game headless and prints a hash of its last frame and
 // of all its sound. The checks and the test suites are built on it.
@@ -24,6 +45,7 @@
 //   --dump <file>                  the console's RAM after the last frame
 //   --state-check                  saves and reloads a state every frame; the hashes must not change
 //   --option key=value             a core option (may repeat)
+//   --host-stats                   report host frame rate and speed relative to emulated real time
 
 static uint8_t* readFile(const char* path, size_t* size) {
 	FILE* f = fopen(path, "rb");
@@ -107,7 +129,7 @@ int main(int argc, char** argv) {
 	const char* dump = NULL;
 	const char* systemName = NULL;
 	long frames = 60, hashEvery = 0, ppmEvery = 0, ppmFrom = 0, ppmTo = -1;
-	bool stateCheck = false, framesGiven = false;
+	bool stateCheck = false, framesGiven = false, hostStats = false;
 	enum AtrRegion region = ATR_REGION_AUTO;
 	for (int i = 1; i < argc; i++) {
 		const char* a = argv[i];
@@ -141,6 +163,8 @@ int main(int argc, char** argv) {
 			dump = argv[++i];
 		} else if (!strcmp(a, "--state-check")) {
 			stateCheck = true;
+		} else if (!strcmp(a, "--host-stats")) {
+			hostStats = true;
 		} else if (!strcmp(a, "--option") && i + 1 < argc && optionCount < 64) {
 			char* pair = argv[++i];
 			char* equals = strchr(pair, '=');
@@ -236,6 +260,8 @@ int main(int argc, char** argv) {
 	struct AtrVideo video = { 0 };
 	size_t stateSize = stateCheck && core->stateSize ? core->stateSize(console) : 0;
 	uint8_t* state = stateSize ? malloc(stateSize) : NULL;
+	double emulatedSeconds = 0;
+	double hostStart = hostStats ? monotonicSeconds() : 0;
 	for (long frame = 0; frame < frames; frame++) {
 		for (int i = 0; i < eventCount; i++) {
 			if (events[i].frame != frame) {
@@ -258,6 +284,12 @@ int main(int argc, char** argv) {
 			}
 		}
 		core->run(console, &input);
+		if (hostStats && core->fps) {
+			double frameRate = core->fps(console);
+			if (frameRate > 0) {
+				emulatedSeconds += 1.0 / frameRate;
+			}
+		}
 		core->video(console, &video);
 		int16_t samples[4096 * 2];
 		int count;
@@ -277,6 +309,7 @@ int main(int argc, char** argv) {
 			writePpm(file, &video);
 		}
 	}
+	double hostElapsed = hostStats ? monotonicSeconds() - hostStart : 0;
 	if (video.pixels) {
 		printf("%s %dx%d %.4f fps, frame %ld %016llx, sound %ld %016llx\n", core->name, video.width, video.height,
 			core->fps(console), frames, (unsigned long long) frameHash(&video), soundFrames,
@@ -284,6 +317,12 @@ int main(int argc, char** argv) {
 		if (ppm) {
 			writePpm(ppm, &video);
 		}
+	}
+	if (hostStats && hostElapsed > 0) {
+		double hostFps = frames / hostElapsed;
+		double speed = emulatedSeconds / hostElapsed;
+		printf("host: %.3f s, %.2f frames/s, %.2fx real time (emulated %.2f fps)\n", hostElapsed, hostFps, speed,
+			emulatedSeconds > 0 ? frames / emulatedSeconds : 0);
 	}
 	if (wavFile) {
 		uint32_t bytes = (uint32_t) (soundFrames * 4), rate = ATR_SAMPLE_RATE;
