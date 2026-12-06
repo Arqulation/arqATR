@@ -1690,6 +1690,18 @@ static void runOwed(struct A8* a) {
 	}
 }
 
+// The cycles the instructions to come can owe before they need running: the CPU's share of the
+// calm cycles
+static void owedFit(struct A8* a) {
+	a->owedFit = 0;
+	if (a->calm && !a->wsyncAt) {
+		if (a->freeStale) {
+			freeCycles(a);
+		}
+		a->owedFit = a->freeUpTo[a->cycle + a->calm] - a->freeUpTo[a->cycle];
+	}
+}
+
 static inline uint8_t balancedRead(struct A8* a, uint16_t address) {
 	const uint8_t* page = a->page[address >> 8];
 	if (page) {
@@ -1698,6 +1710,7 @@ static inline uint8_t balancedRead(struct A8* a, uint16_t address) {
 		return a->bus;
 	}
 	runOwed(a);
+	a->owedFit = 0;
 	return busRead(a, address);
 }
 
@@ -1708,6 +1721,7 @@ static inline void balancedWrite(struct A8* a, uint16_t address, uint8_t value) 
 		return;
 	}
 	runOwed(a);
+	a->owedFit = 0;
 	busWrite(a, address, value);
 }
 
@@ -2215,13 +2229,17 @@ static void run(void* console, const struct AtrInput* input) {
 				a->cpu.s, a->cpu.p, a->antic.line, a->cycle);
 		}
 		if (a->xexPhase && a->xexPhase != A8_XEX_DONE) {
+			runOwed(a);
 			xexStep(a);
 		}
 		if (atrMode == ATR_EXACT) {
 			a8CpuStep(a, &a->cpu);
 		} else {
 			a8BalancedCpuStep(a, &a->cpu);
-			runOwed(a);
+			if (a->owed > a->owedFit) {
+				runOwed(a);
+				owedFit(a);
+			}
 		}
 	}
 	blipEnd(&a->blip, (uint32_t) a->lines * LINE_CYCLES);

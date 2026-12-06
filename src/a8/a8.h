@@ -159,6 +159,8 @@ struct A8 {
 	int calm;
 	// Balanced: CPU cycles on plain memory not yet run on the machine (a8.c: runOwed)
 	int owed;
+	// and how many can be owed before they need running (a8.c: owedFit)
+	int owedFit;
 	// The next colour clock of the line the players' and missiles' shifters have to run
 	int spriteClock;
 	// PRIOR had a GTIA mode on at cycle 16 of this line (pseudo mode E)
