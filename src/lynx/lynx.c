@@ -1331,8 +1331,17 @@ static int audio(void* console, int16_t* samples, int max) {
 	return blipRead(&l->blip, samples, max);
 }
 
+// The rate the display's timers are set to: timer 0 counts a line's ticks and timer 2, clocked by
+// timer 0, a frame's lines; each runs out after its reload value plus one counts. Measured frames come
+// out a few ticks longer or shorter.
 static double fps(void* console) {
 	struct Lynx* l = console;
+	const struct Timer* lines = &l->timer[0];
+	const struct Timer* frame = &l->timer[2];
+	unsigned const select = lines->control & 7;
+	if ((lines->control & 0x18) == 0x18 && select != 7 && (frame->control & 0x18) == 0x18 && (frame->control & 7) == 7) {
+		return 16000000.0 / ((double) (frame->backup + 1) * (lines->backup + 1) * (16u << select));
+	}
 	return l->frameTicks ? 16000000.0 / l->frameTicks : 60.0;
 }
 
