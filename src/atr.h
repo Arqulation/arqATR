@@ -100,6 +100,12 @@ struct AtrCore {
 
 extern const struct AtrCore a26Core, a52Core, a78Core, lynxCore, a8Core;
 
+// How closely the consoles are followed: Exact clock for clock; Balanced with timing a frame or so
+// out at most; Fast with differences too small to see or hear. Set between frames; it isn't
+// part of a saved state, so a state loads in any mode.
+enum AtrMode { ATR_EXACT, ATR_BALANCED, ATR_FAST };
+extern enum AtrMode atrMode;
+
 // The console for a file, by its extension and then by what is in it; NULL if none takes it
 const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* name);
 

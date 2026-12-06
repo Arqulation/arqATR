@@ -35,6 +35,7 @@ static double monotonicSeconds(void) {
 //   --bios2 <file>                 a second ROM (the 8-bit computers' BASIC)
 //   --disk <file>                  a disk in the 8-bit computers' drive 1 beside a program file
 //   --region ntsc|pal|secam
+//   --mode exact|balanced|fast     how closely the console is followed (exact by default)
 //   --ppm <file>                   the last frame as a picture
 //   --ppm-every <n> <prefix>       every nth frame as <prefix>NNNNN.ppm
 //   --ppm-range <a> <b> <prefix>   every frame from the ath to the bth
@@ -141,6 +142,9 @@ int main(int argc, char** argv) {
 			bios2Path = argv[++i];
 		} else if (!strcmp(a, "--disk") && i + 1 < argc) {
 			diskPath = argv[++i];
+		} else if (!strcmp(a, "--mode") && i + 1 < argc) {
+			const char* m = argv[++i];
+			atrMode = !strcmp(m, "fast") ? ATR_FAST : !strcmp(m, "balanced") ? ATR_BALANCED : ATR_EXACT;
 		} else if (!strcmp(a, "--region") && i + 1 < argc) {
 			const char* r = argv[++i];
 			region = !strcmp(r, "pal") ? ATR_REGION_PAL : !strcmp(r, "secam") ? ATR_REGION_SECAM : ATR_REGION_NTSC;

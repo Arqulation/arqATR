@@ -57,6 +57,11 @@ enum { DEVICE_JOYSTICK, DEVICE_PADDLES, DEVICE_KEYPAD, DEVICE_DRIVING, DEVICE_GE
 static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_atr_mode", "Mode", NULL,
+		"Exact follows the consoles clock for clock. Balanced is faster: its timing can be a frame or so "
+		"out, so a game's demo may play differently. Fast is fastest; its differences are too small to see "
+		"or hear. Saved states load in any mode.",
+		NULL, NULL, { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
 	{ "arq_atr_region", "Region", NULL, "The TV standard. Auto goes by the file's name and header, and on the 2600 by how many lines the game draws.",
 		NULL, NULL, { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_bios", "Use the Lynx boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 starts its games as its BIOS would leave them, without one.",
@@ -747,6 +752,8 @@ void retro_run(void) {
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		optionsForget();
 	}
+	atrMode = optionIs(environ_cb, "arq_atr_mode", "Exact") ? ATR_EXACT
+		: optionIs(environ_cb, "arq_atr_mode", "Balanced") ? ATR_BALANCED : ATR_FAST;
 	input_poll_cb();
 	struct AtrInput in;
 	memset(&in, 0, sizeof(in));

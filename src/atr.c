@@ -6,6 +6,8 @@
 #include <ctype.h>
 #include <string.h>
 
+enum AtrMode atrMode = ATR_EXACT;
+
 static bool hasExtension(const char* name, const char* extension) {
 	const char* dot = name ? strrchr(name, '.') : NULL;
 	if (!dot) {
