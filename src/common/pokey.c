@@ -485,6 +485,37 @@ static void payLazy(struct Pokey* p, uint8_t mask, uint32_t cycles) {
 	}
 }
 
+// The pot scan through cycles gone by: each step (a scan line, or a cycle in the fast scan) counts
+// on the pots still charging, and the step after a pot's count reaches its position drops it from
+// ALLPOT; the scan ends with a step that counts none on
+static void scan(struct Pokey* p, uint32_t cycles) {
+	uint32_t const period = p->skctl & 4 ? 1 : 114;
+	uint32_t const steps = (p->scanCycles + cycles) / period;
+	p->scanCycles = (uint16_t) ((p->scanCycles + cycles) % period);
+	if (!steps) {
+		return;
+	}
+	bool any = false;
+	for (int i = 0; i < 8; i++) {
+		if (!(p->allpot >> i & 1)) {
+			continue;
+		}
+		uint32_t limit = p->pot[i] < 228 ? p->pot[i] : 228;
+		uint32_t need = p->potCount[i] < limit ? limit - p->potCount[i] : 0;
+		if (steps > need) {
+			p->potCount[i] = (uint8_t) (p->potCount[i] + need);
+			p->allpot &= (uint8_t) ~(1 << i);
+		} else {
+			p->potCount[i] = (uint8_t) (p->potCount[i] + steps);
+			any = true;
+		}
+	}
+	p->scanning = any;
+	if (!any) {
+		p->scanCycles = 0;
+	}
+}
+
 // The counting owed for the quiet cycles gone by; a counter waiting out its borrow doesn't count,
 // and every wait that was under way is that many cycles shorter
 static void pay(struct Pokey* p) {
@@ -528,7 +559,7 @@ static void pay(struct Pokey* p) {
 		p->resetWait -= owed;
 	}
 	if (p->scanning) {
-		p->scanCycles += p->owedCycles;
+		scan(p, cycles);
 	}
 	if (p->serial) {
 		p->serial -= p->owedCycles;
@@ -576,11 +607,6 @@ static uint16_t quietCycles(const struct Pokey* p) {
 			uint32_t next = period - (p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64);
 			cycles = next - 1 + period * left;
 		}
-		quiet = cycles < quiet ? cycles : quiet;
-	}
-	if (p->scanning) {
-		uint32_t period = p->skctl & 4 ? 1 : 114;
-		uint32_t cycles = period - 1 - p->scanCycles;
 		quiet = cycles < quiet ? cycles : quiet;
 	}
 	if (p->serial) {
