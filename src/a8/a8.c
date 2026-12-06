@@ -635,6 +635,7 @@ static void dmaCompose(struct A8* a) {
 			}
 		}
 	}
+	a->freeStale = true;
 }
 
 // The row's bytes are those its fetches took: recounted, and fetched again from the row's
@@ -1558,11 +1559,7 @@ static void computerWrite(struct A8* a, uint16_t address, uint8_t value) {
 	}
 }
 
-static inline void busWrite(struct A8* a, uint16_t address, uint8_t value) {
-	cycle(a, false);
-	if (ioAddress(a, address)) {
-		a->calm = 0;
-	}
+static inline void store(struct A8* a, uint16_t address, uint8_t value) {
 	a->bus = value;
 	if (a->computer) {
 		computerWrite(a, address, value);
@@ -1582,6 +1579,14 @@ static inline void busWrite(struct A8* a, uint16_t address, uint8_t value) {
 		pokeyWrite(&a->pokey, address, value);
 		sound(a);
 	}
+}
+
+static inline void busWrite(struct A8* a, uint16_t address, uint8_t value) {
+	cycle(a, false);
+	if (ioAddress(a, address)) {
+		a->calm = 0;
+	}
+	store(a, address, value);
 }
 
 static void anticWrite(struct A8* a, uint16_t address, uint8_t value) {
@@ -1640,6 +1645,74 @@ static void anticWrite(struct A8* a, uint16_t address, uint8_t value) {
 #define M6502_WR(m, a, v) busWrite(m, a, v)
 #define M6502_NAME(x) a8Cpu##x
 #define M6502_CMOS 0
+#include "cpu/m6502.inc"
+
+// --- Balanced: reads and writes of plain memory only count their cycles, and the machine runs
+// them before the next I/O access and after each instruction
+
+static void freeCycles(struct A8* a) {
+	int free = 0;
+	for (int c = 0; c < 116; c++) {
+		if (!a->dma[c]) {
+			a->freeCycle[free++] = c;
+		}
+		a->freeUpTo[c] = free;
+	}
+	a->freeStale = false;
+}
+
+static void runOwed(struct A8* a) {
+	while (a->owed) {
+		if (a->calm && !a->wsyncAt) {
+			if (a->freeStale) {
+				freeCycles(a);
+			}
+			// The CPU's cycles, with ANTIC's after each, as far as the calm covers them whole
+			int at = a->cycle;
+			int fit = a->freeUpTo[at + a->calm] - a->freeUpTo[at];
+			int cycles = fit < a->owed ? fit : a->owed;
+			if (cycles) {
+				int to = a->freeCycle[a->freeUpTo[at] + cycles - 1];
+				a->cycle = to;
+				a->calm -= to - at;
+				a->owed -= cycles;
+				a->pokey.quiet -= to - at;
+				a->pokey.owedCycles += to - at;
+				continue;
+			}
+		}
+		a->owed--;
+		cycle(a, true);
+	}
+}
+
+static inline uint8_t balancedRead(struct A8* a, uint16_t address) {
+	const uint8_t* page = a->page[address >> 8];
+	if (page) {
+		a->owed++;
+		a->bus = page[address & 0xFF];
+		return a->bus;
+	}
+	runOwed(a);
+	return busRead(a, address);
+}
+
+static inline void balancedWrite(struct A8* a, uint16_t address, uint8_t value) {
+	if (!ioAddress(a, address)) {
+		a->owed++;
+		store(a, address, value);
+		return;
+	}
+	runOwed(a);
+	busWrite(a, address, value);
+}
+
+#undef M6502_RD
+#undef M6502_WR
+#undef M6502_NAME
+#define M6502_RD(m, a) balancedRead(m, a)
+#define M6502_WR(m, a, v) balancedWrite(m, a, v)
+#define M6502_NAME(x) a8BalancedCpu##x
 #include "cpu/m6502.inc"
 
 // GTIA's colours: 16 hues around the subcarrier's phase at 16 brightnesses
@@ -2140,7 +2213,12 @@ static void run(void* console, const struct AtrInput* input) {
 		if (a->xexPhase && a->xexPhase != A8_XEX_DONE) {
 			xexStep(a);
 		}
-		a8CpuStep(a, &a->cpu);
+		if (atrMode == ATR_EXACT) {
+			a8CpuStep(a, &a->cpu);
+		} else {
+			a8BalancedCpuStep(a, &a->cpu);
+			runOwed(a);
+		}
 	}
 	blipEnd(&a->blip, (uint32_t) a->lines * LINE_CYCLES);
 }

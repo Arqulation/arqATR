@@ -157,6 +157,8 @@ struct A8 {
 	int cycle;
 	// Cycles to come that only count (a8.c: calmCycles)
 	int calm;
+	// Balanced: CPU cycles on plain memory not yet run on the machine (a8.c: runOwed)
+	int owed;
 	// The next colour clock of the line the players' and missiles' shifters have to run
 	int spriteClock;
 	// PRIOR had a GTIA mode on at cycle 16 of this line (pseudo mode E)
@@ -169,6 +171,9 @@ struct A8 {
 	uint8_t virtByte[48];
 	uint64_t virtMask;
 	uint8_t dma[116];
+	// The cycles ANTIC leaves the CPU, in order, and how many of them come at or before each cycle
+	uint8_t freeCycle[116], freeUpTo[116];
+	bool freeStale;
 	// The map's parts: the fixed cycles 0-7, and the playfield's name and character fetches;
 	// where its fetches start and stop, whether each is settled (the beam is past it), whether
 	// they happen at all, whether this is the row's first line, and the row's address

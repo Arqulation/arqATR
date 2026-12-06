@@ -79,7 +79,7 @@ static void M6502_NAME(Interrupt)(M6502_BUS* m, struct M6502* c, bool brk) {
 }
 
 // Reset: the interrupt sequence with the three pushes turned into reads.
-static void M6502_NAME(Reset)(M6502_BUS* m, struct M6502* c) {
+static inline void M6502_NAME(Reset)(M6502_BUS* m, struct M6502* c) {
 	c->jammed = c->waiting = c->nmi = false;
 	RD(c->pc);
 	RD(c->pc);
