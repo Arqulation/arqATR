@@ -469,9 +469,77 @@ static void clock(struct A26* a) {
 	}
 }
 
+// Clocks from each counter value to the next copy start, by NUSIZ's low bits (8: the ball)
+static uint8_t startIn[9][TIA_WIDTH];
+
+static void startTable(void) {
+	for (int n = 0; n < 9; n++) {
+		for (int c = 0; c < TIA_WIDTH; c++) {
+			int k = 0;
+			while (n < 8 ? !decode(n, (c + k) % TIA_WIDTH) : (c + k) % TIA_WIDTH != 156) {
+				k++;
+			}
+			startIn[n][c] = k;
+		}
+	}
+}
+
+// How many of the coming clocks only the playfield draws: no object is drawing, moving or about
+// to start, no write is waiting, and the sound and the line's end are further on
+static int quietClocks(const struct Tia* t, int clocks) {
+	if (t->hblank || t->queued || t->movement || t->p[0].rendering || t->p[1].rendering || t->m[0].rendering
+		|| t->m[1].rendering || t->bl.rendering) {
+		return 0;
+	}
+	int n = clocks < TIA_LINE - 1 - t->hctr ? clocks : TIA_LINE - 1 - t->hctr;
+	if (t->hctr <= 81) {
+		n = n < 81 - t->hctr ? n : 81 - t->hctr;
+	} else if (t->hctr <= 149) {
+		n = n < 149 - t->hctr ? n : 149 - t->hctr;
+	}
+	for (int i = 0; i < 2; i++) {
+		int k = startIn[t->p[i].decodes][t->p[i].counter];
+		n = n < k ? n : k;
+		if (!t->resmp[i]) {
+			k = startIn[t->m[i].decodes][t->m[i].counter];
+			n = n < k ? n : k;
+		}
+	}
+	int k = startIn[8][t->bl.counter];
+	return n < k ? n : k;
+}
+
+static void quiet(struct A26* a, int n) {
+	struct Tia* t = &a->tia;
+	t->p[0].on = t->p[1].on = t->m[0].on = t->m[1].on = t->bl.on = false;
+	uint8_t* line = t->line < A26_MAX_LINES ? a->lines[t->line] : NULL;
+	int x = t->hctr - TIA_HBLANK - t->hctrDelta;
+	for (int k = 0; k < n; k++, x++) {
+		playfieldTick(t, x);
+		if (line && x >= 0 && x < TIA_WIDTH) {
+			line[x] = t->vblank ? 0 : !t->pfOn ? t->colubk : t->pfPriority || !t->score ? t->colupf : t->colup[x >= 80];
+		}
+	}
+	struct TiaObject* objects[5] = { &t->p[0], &t->p[1], &t->m[0], &t->m[1], &t->bl };
+	for (int i = 0; i < 5; i++) {
+		int counter = objects[i]->counter + n;
+		objects[i]->counter = counter >= TIA_WIDTH ? counter - TIA_WIDTH : counter;
+	}
+	t->hctr += n;
+	t->clock += n;
+	t->frameClock += n;
+}
+
 void tiaClocks(struct A26* a, int clocks) {
-	while (clocks--) {
-		clock(a);
+	while (clocks > 0) {
+		int n = quietClocks(&a->tia, clocks);
+		if (n) {
+			quiet(a, n);
+			clocks -= n;
+		} else {
+			clock(a);
+			clocks--;
+		}
 	}
 }
 
@@ -823,6 +891,9 @@ void tiaReset(struct A26* a) {
 	struct Tia* t = &a->tia;
 	memset(t, 0, sizeof(*t));
 	t->hblank = true;
+	if (!startIn[0][0]) {
+		startTable();
+	}
 	for (int i = 0; i < 2; i++) {
 		setDivider(&t->p[i], 1);
 		t->p[i].dividerPending = 1;
