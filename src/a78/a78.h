@@ -73,6 +73,8 @@ struct A78 {
 	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 	struct Blip blip;
 	uint8_t* rom;
+	// Where each page reads from, or NULL where a read needs looking at (a78.c: pages)
+	const uint8_t* page[256];
 };
 
 #endif

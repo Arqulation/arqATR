@@ -20,6 +20,7 @@ enum { LINE_CLOCKS = 454, DMA_START = 28, DMA_LIMIT = 430 };
 
 static void loadZone(struct A78* a);
 static uint8_t peek(struct A78* a, uint16_t address);
+static void pages(struct A78* a);
 
 // --- Cartridge
 
@@ -158,6 +159,7 @@ static void cartWrite(struct A78* a, uint16_t address, uint8_t value) {
 	case A78_SUPERGAME:
 		if (address >= 0x8000 && address < 0xC000) {
 			superGameBank(c, value);
+			pages(a);
 		}
 		break;
 	case A78_ABSOLUTE:
@@ -166,6 +168,7 @@ static void cartWrite(struct A78* a, uint16_t address, uint8_t value) {
 			unsigned bank = value & 2 ? 1 : 0;
 			c->map[0] = bank * 0x4000;
 			c->map[1] = bank * 0x4000 + 0x2000;
+			pages(a);
 		}
 		break;
 	case A78_ACTIVISION:
@@ -173,6 +176,7 @@ static void cartWrite(struct A78* a, uint16_t address, uint8_t value) {
 			unsigned bank = address & 7;
 			c->map[3] = bank * 0x4000;
 			c->map[4] = bank * 0x4000 + 0x2000;
+			pages(a);
 		}
 		break;
 	default:
@@ -229,6 +233,37 @@ static void cartReset(struct A78* a) {
 			}
 		}
 		break;
+	}
+}
+
+// --- Pages
+
+// Plain RAM and ROM a read can take straight from; the rest goes through peek's checks
+static const uint8_t* pageAt(struct A78* a, unsigned page) {
+	struct A78Cart* c = &a->cart;
+	if (page >= 0x18 && page < 0x28) {
+		return a->ram + (page - 0x18) * 0x100;
+	}
+	if (page >= 0x28 && page < 0x30) {
+		return a->ram + 0x800 + (page & 7) * 0x100;
+	}
+	if (page < 0x40 || c->kind == A78_SOUPER || (c->pokeyAt >> 8) == page) {
+		return NULL;
+	}
+	uint16_t address = page << 8;
+	if (c->ramSize && address < 0x8000 && (c->ramSize == 0x4000 || address >= 0x6000 || c->mirrorRam)) {
+		return c->ramGuess ? NULL : c->ram + ((address - 0x4000) & (c->ramSize - 1));
+	}
+	uint32_t bank = c->map[(address - 0x4000) >> 13];
+	if (bank == A78_UNMAPPED || c->size % 0x100) {
+		return NULL;
+	}
+	return c->rom + (bank + (address & 0x1FFF)) % c->size;
+}
+
+static void pages(struct A78* a) {
+	for (unsigned i = 0; i < 256; i++) {
+		a->page[i] = pageAt(a, i);
 	}
 }
 
@@ -714,6 +749,13 @@ static void mariaWrite(struct A78* a, uint16_t address, uint8_t value) {
 
 // What is at an address, without time passing: MARIA's own fetches use it too
 static uint8_t peek(struct A78* a, uint16_t address) {
+	const uint8_t* page = a->page[address >> 8];
+	if (page) {
+		return page[address & 0xFF];
+	}
+	if (address < 0x200 && (address & 0xC0)) {
+		return a->ram[0x800 + address];
+	}
 	if (address >= 0x3000 || (a->cart.pokeyAt == 0x0800 && address >= 0x800 && address < 0x810)) {
 		return cartRead(a, address);
 	}
@@ -886,6 +928,7 @@ static void power(struct A78* a) {
 	tiaSoundReset(&a->tia);
 	pokeyReset(&a->pokey);
 	cartReset(a);
+	pages(a);
 	a->maria.vblank = true;
 	// The BIOS hands over during the vertical blank, after the visible lines
 	const char* at = getenv("A78_START_LINE");
@@ -1006,6 +1049,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(a, data, sizeof(*a));
 	a->rom = rom;
 	a->cart.rom = rom;
+	pages(a);
 	return true;
 }
 
