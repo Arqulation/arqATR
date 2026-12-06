@@ -59,6 +59,8 @@ struct Lynx {
 	// The earliest tick a timer runs out
 	uint64_t timerDue;
 	int soundLevel[2];
+	// A channel's output changed while the timers were brought up to now (mixed once they are)
+	bool mixDue;
 	// Suzy: its address registers as bytes, the maths registers and the rest
 	uint8_t reg[0x30];
 	uint32_t abcd, efgh, jklm;
@@ -123,16 +125,9 @@ static void mix(struct Lynx* l) {
 // A channel's counter ran out: its 12-bit shift register steps, fed by the exclusive-or of the
 // taps FEEDBACK (and bit 7 of the control register) picks, and the output follows the new bit
 static void soundStep(struct Lynx* l, struct Timer* t) {
-	static const uint8_t taps[8] = { 0, 1, 2, 3, 4, 5, 10, 11 };
-	unsigned parity = 0;
-	for (int i = 0; i < 8; i++) {
-		if (t->feedback >> i & 1) {
-			parity ^= t->shift >> taps[i] & 1;
-		}
-	}
-	if (t->control & 0x80) {
-		parity ^= t->shift >> 7 & 1;
-	}
+	// FEEDBACK's bits tap bits 0-5, 10 and 11 of the shift register
+	unsigned taps = (t->feedback & 0x3F) | (t->feedback & 0xC0) << 4 | (t->control & 0x80);
+	unsigned parity = (unsigned) __builtin_parity(t->shift & taps);
 	t->shift = (t->shift << 1 | (parity ^ 1)) & 0xFFF;
 	if (t->control & 0x20) {
 		// Integrate: the volume is added or taken away each step
@@ -141,7 +136,7 @@ static void soundStep(struct Lynx* l, struct Timer* t) {
 	} else {
 		t->output = t->shift & 1 ? t->volume : -t->volume;
 	}
-	mix(l);
+	l->mixDue = true;
 }
 
 // --- The display
@@ -272,13 +267,17 @@ static void timerNow(struct Lynx* l, int i) {
 	}
 }
 
-// The next look is due when the first timer runs out
+// The next look is due when the first timer runs out; the sound changed meanwhile is mixed
 static void timersDone(struct Lynx* l) {
 	uint64_t due = UINT64_MAX;
 	for (int i = 0; i < 12; i++) {
 		due = l->timer[i].runsOut < due ? l->timer[i].runsOut : due;
 	}
 	l->timerDue = due;
+	if (l->mixDue) {
+		l->mixDue = false;
+		mix(l);
+	}
 }
 
 // All of them, for a look at their registers
