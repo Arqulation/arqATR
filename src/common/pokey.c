@@ -98,7 +98,78 @@ static void serialOutTick(struct Pokey* p) {
 	serialLine(p);
 }
 
-void pokeyClock(struct Pokey* p) {
+// Whether a channel's counter counts on the machine cycle (else on the 64 kHz or 15 kHz clock),
+// and whether it counts by itself at all: the high one of a joined pair counts the low one's
+// borrows, and asynchronous receive holds channels 3 and 4
+static bool fastChannel(const struct Pokey* p, int i) {
+	return i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
+}
+
+static bool counting(const struct Pokey* p, int i) {
+	bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
+	return !joinedHigh && !(i >= 2 && (p->skctl & 0x10));
+}
+
+// The counting owed for the quiet cycles gone by
+static void pay(struct Pokey* p) {
+	if (!p->owedCycles) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (counting(p, i)) {
+			p->counter[i] -= fastChannel(p, i) ? p->owedCycles : p->owedBase;
+		}
+	}
+	if (p->scanning) {
+		p->scanCycles += p->owedCycles;
+	}
+	if (p->serial) {
+		p->serial -= p->owedCycles;
+	}
+	p->owedCycles = p->owedBase = 0;
+}
+
+// The cycles to come in which no counter runs out and nothing else waits to happen: those run
+// quiet, the counting owed
+static uint16_t quietCycles(const struct Pokey* p) {
+	if (p->serTick || p->twoTone || p->resetWait || ((p->skctl & 3) == 0 && p->shutOff < 16)) {
+		return 0;
+	}
+	uint32_t quiet = 65535;
+	for (int i = 0; i < 4; i++) {
+		if (p->borrow[i] || p->audfWait[i]) {
+			return 0;
+		}
+		if (!counting(p, i)) {
+			continue;
+		}
+		uint32_t left = p->counter[i] > 0 ? (uint32_t) p->counter[i] - 1 : 0;
+		uint32_t cycles;
+		if (fastChannel(p, i)) {
+			cycles = left;
+		} else if ((p->skctl & 3) == 0) {
+			continue;
+		} else {
+			// The base clock's next tick, and those after it, a period apart
+			uint32_t period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
+			uint32_t next = period - (p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64);
+			cycles = next - 1 + period * left;
+		}
+		quiet = cycles < quiet ? cycles : quiet;
+	}
+	if (p->scanning) {
+		uint32_t period = p->skctl & 4 ? 1 : 114;
+		uint32_t cycles = period - 1 - p->scanCycles;
+		quiet = cycles < quiet ? cycles : quiet;
+	}
+	if (p->serial) {
+		quiet = p->serial - 1u < quiet ? p->serial - 1u : quiet;
+	}
+	return (uint16_t) quiet;
+}
+
+void pokeyFullCycle(struct Pokey* p) {
+	pay(p);
 	bool base = false;
 	if ((p->skctl & 3) == 0) {
 		// Init mode: the 64 kHz and 15 kHz clocks stop (the 1.79 MHz timers run on), and the
@@ -240,6 +311,7 @@ void pokeyClock(struct Pokey* p) {
 		}
 		p->irqst &= ~0x08;
 	}
+	p->quiet = quietCycles(p);
 }
 
 uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
@@ -273,6 +345,8 @@ uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
 }
 
 void pokeyWrite(struct Pokey* p, uint16_t address, uint8_t value) {
+	pay(p);
+	p->quiet = 0;
 	switch (address & 15) {
 	case 0:
 	case 2:
