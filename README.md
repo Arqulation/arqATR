@@ -77,6 +77,25 @@ cmake --build build
 The `arqulators` submodule is Arqulators, the code the Arqulation emulators share: here `libretro.h`, the
 libretro core's options and files, and `retrorun`, which runs any libretro core headless.
 
+### Profiling the core
+
+On GCC/Linux, CMake also builds `atrrun-profiled` against a separate `-pg`-instrumented copy of
+the core. Run a representative game workload from the build directory, then inspect the report:
+
+```sh
+cmake --build build --target atrrun-profiled
+cd build
+./atrrun-profiled --system 800 --bios /path/to/ATARIXL.ROM game.xex 3000
+gprof ./atrrun-profiled gmon.out > profile.txt
+```
+
+The `gprof` flat profile shows sampled CPU time by function; its call graph includes call counts
+and estimated time propagated through callees. Use a long run (and the same game, options and input
+when comparing changes) so startup and short-run sampling noise matter less. The report includes
+the runner and core, so focus on the emulator functions under `src/`. Profiling is statistical and
+adds overhead; timings are for locating hot paths, not benchmarking release speed. The normal
+`arq_atr` library and libretro core have no profiling hooks.
+
 ## Licence
 
 GPL-2.0-or-later (`LICENSE`).
