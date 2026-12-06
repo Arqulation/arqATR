@@ -806,16 +806,44 @@ static inline void serialTicks(struct A8* a) {
 	}
 }
 
-static inline void pokeyTick(struct A8* a) {
-	pokeyLines(a);
-	serialTicks(a);
+// The cycles after this one, up to 103, in which POKEY stays quiet and no serial or tape byte is
+// due: nothing goes on in them but counting, until an I/O access (which may change the interrupt
+// line or what is due) calls them off
+static inline int calmCycles(const struct A8* a) {
+	int calm = 103 - a->cycle;
+	if (a->pokey.quiet < calm) {
+		calm = a->pokey.quiet;
+	}
+	uint64_t const now = a8Now(a);
+	if (a->computer && a->sio.nextByte <= now + (uint64_t) calm) {
+		calm = a->sio.nextByte > now ? (int) (a->sio.nextByte - now - 1) : 0;
+	}
+	if (a->tape && a->tapeState.next <= now + (uint64_t) calm) {
+		calm = a->tapeState.next > now ? (int) (a->tapeState.next - now - 1) : 0;
+	}
+	return calm;
 }
 
+static void tickFull(struct A8* a);
+
+// One machine cycle passes: a calm one only counts
 static inline void tick(struct A8* a) {
+	if (a->calm) {
+		a->calm--;
+		a->cycle++;
+		pokeyQuietCycle(&a->pokey);
+		return;
+	}
+	tickFull(a);
+}
+
+static void tickFull(struct A8* a) {
 	if (a->cycle >= 16 && a->cycle < 103) {
 		// Cycles 17 to 103 have nothing of ANTIC's or the line's to look at
 		a->cycle++;
-		pokeyTick(a);
+		pokeyLines(a);
+		a->calm = calmCycles(a);
+		serialTicks(a);
 		return;
 	}
 	if (!MIDLINE && a->cycle >= 104) {
@@ -884,7 +912,7 @@ static inline void tick(struct A8* a) {
 // can't stop (so a read-modify-write of WSYNC finishes first); the CPU then waits for cycle 105.
 // ANTIC's fetch cycles hold it too, on reads and writes alike (the 6502C's HALT stops it either
 // way), until a cycle of its own comes.
-static inline void cycle(struct A8* a, bool read) {
+static inline __attribute__((always_inline)) void cycle(struct A8* a, bool read) {
 	if (a->wsyncAt && read && a8Now(a) + 1 >= a->wsyncAt) {
 		a->wsyncAt = 0;
 		if (a->cycle != 104) {
@@ -1280,8 +1308,16 @@ static uint8_t computerRead(struct A8* a, uint16_t address) {
 	}
 }
 
+// Whether an address is the I/O chips', which may change what calmCycles counted on
+static inline bool ioAddress(const struct A8* a, uint16_t address) {
+	return a->computer ? (address & 0xF800) == 0xD000 : address >= 0xC000 && address < 0xF000;
+}
+
 static inline uint8_t busRead(struct A8* a, uint16_t address) {
 	cycle(a, true);
+	if (ioAddress(a, address)) {
+		a->calm = 0;
+	}
 	uint8_t value;
 	if (a->computer) {
 		value = computerRead(a, address);
@@ -1371,6 +1407,9 @@ static void computerWrite(struct A8* a, uint16_t address, uint8_t value) {
 
 static inline void busWrite(struct A8* a, uint16_t address, uint8_t value) {
 	cycle(a, false);
+	if (ioAddress(a, address)) {
+		a->calm = 0;
+	}
 	a->bus = value;
 	if (a->computer) {
 		computerWrite(a, address, value);

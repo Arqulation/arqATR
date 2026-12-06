@@ -155,6 +155,8 @@ struct A8 {
 	uint8_t bus;
 	// The line: its cycle, and which of its cycles ANTIC takes for its fetches (the CPU waits)
 	int cycle;
+	// Cycles to come that only count (a8.c: calmCycles)
+	int calm;
 	// The next colour clock of the line the players' and missiles' shifters have to run
 	int spriteClock;
 	// PRIOR had a GTIA mode on at cycle 16 of this line (pseudo mode E)
