@@ -1092,8 +1092,8 @@ static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
 	// RAM's row and takes a tick less, except at the start of each 16 bytes. Data reads and
 	// writes close the stream. Off until MAPCTL is first written, and when its bit 7 is set.
 	bool fetch = address == (uint16_t) (l->cpu.pc - 1);
-	bool page = fetch && l->streamOpen && (address & 15) && l->pageMode;
-	l->ticks += page ? CYCLE_TICKS - 1 : CYCLE_TICKS;
+	unsigned page = fetch & l->streamOpen & ((address & 15) != 0) & l->pageMode;
+	l->ticks += CYCLE_TICKS - page;
 	l->streamOpen = fetch;
 	if (address >= 0xFC00) {
 		if (address < 0xFD00) {
