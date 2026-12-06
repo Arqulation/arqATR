@@ -36,6 +36,12 @@ static uint8_t* bios2;
 static size_t bios2Size;
 static char gameName[512];
 static double lastFps;
+// A frame rate other than the one the frontend was told, and the frames in a row it has held. The
+// frontend restarts its video and audio for each new rate, so it hears of one only once it has held
+// for RATE_HOLD frames: some 2600 games' frames are of uneven lengths.
+static double newFps;
+static int newFpsFrames;
+enum { RATE_HOLD = 30 };
 static int lastWidth, lastHeight;
 static double lastAspect;
 static bool held[4][16];
@@ -167,6 +173,8 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 	info->timing.fps = core->fps(console);
 	info->timing.sample_rate = ATR_SAMPLE_RATE;
 	lastFps = info->timing.fps;
+	newFps = lastFps;
+	newFpsFrames = 0;
 	lastWidth = v.width;
 	lastHeight = v.height;
 	lastAspect = v.aspect;
@@ -759,7 +767,11 @@ void retro_run(void) {
 	struct AtrVideo v;
 	currentVideo(&v);
 	double fps = core->fps(console);
-	if (fps != lastFps) {
+	if (fps != newFps) {
+		newFps = fps;
+		newFpsFrames = 0;
+	}
+	if (fps != lastFps && ++newFpsFrames >= RATE_HOLD) {
 		struct retro_system_av_info av;
 		retro_get_system_av_info(&av);
 		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
