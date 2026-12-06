@@ -549,10 +549,11 @@ static void advance(struct A78* a, int clocks) {
 		clocks -= step;
 		// The RIOT's timer and POKEY run on the CPU's clock, halted or not
 		a->cycleClocks += step;
-		while (a->cycleClocks >= 4) {
-			a->cycleClocks -= 4;
-			riotClock(&a->riot);
-			if (a->cart.pokeyAt) {
+		int cycles = a->cycleClocks >> 2;
+		a->cycleClocks &= 3;
+		riotClocks(&a->riot, (uint32_t) cycles);
+		if (a->cart.pokeyAt) {
+			while (cycles--) {
 				int before = a->pokey.level;
 				pokeyClock(&a->pokey);
 				if (a->pokey.level != before) {

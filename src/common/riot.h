@@ -26,11 +26,18 @@ struct Riot {
 	bool timerIrq, edgeIrq, edgeRising;
 	bool wrapped;
 	uint8_t lastA;
+	// Cycles gone by that the timer hasn't counted yet (riotPay counts them when it is looked at)
+	uint32_t owed;
 };
 
 void riotReset(struct Riot* r);
 // One CPU cycle of the timer; call before the cycle's access
-void riotClock(struct Riot* r);
+static inline void riotClock(struct Riot* r) {
+	r->owed++;
+}
+static inline void riotClocks(struct Riot* r, uint32_t cycles) {
+	r->owed += cycles;
+}
 // The I/O registers, by the address's low bits (A0-A4; RAM is the console's to map)
 uint8_t riotRead(struct Riot* r, uint16_t address);
 void riotWrite(struct Riot* r, uint16_t address, uint8_t value);

@@ -20,16 +20,39 @@ void riotReset(struct Riot* r) {
 	r->lastA = riotPinsA(r);
 }
 
-void riotClock(struct Riot* r) {
-	r->wrapped = false;
-	// The prescaler never stops; past zero the timer ignores it and counts every cycle
-	bool tick = !r->sub;
-	r->sub = tick ? (uint16_t) ((1u << r->shift) - 1) : (uint16_t) (r->sub - 1);
-	if ((tick || r->expired) && !r->timer--) {
-		r->flags |= 0x80;
-		r->expired = true;
-		r->wrapped = true;
+// The cycles owed: the prescaler never stops, counting down to 0 and starting again from the
+// interval; the timer counts each time it starts again, and past zero every cycle. Whether the
+// last of them wrapped the timer is what an INTIM read looks at.
+static void riotPay(struct Riot* r) {
+	uint32_t n = r->owed;
+	if (!n) {
+		return;
 	}
+	r->owed = 0;
+	uint32_t const interval = 1u << r->shift;
+	uint32_t const sub = r->sub;
+	r->sub = (uint16_t) ((sub + interval - n % interval) % interval);
+	uint32_t counts;
+	if (r->expired) {
+		counts = n;
+	} else {
+		// The cycle it wraps on: the prescaler's start-agains until the timer passes zero
+		uint32_t wrap = sub + 1 + r->timer * interval;
+		if (n < wrap) {
+			uint32_t ticks = n < sub + 1 ? 0 : 1 + (n - sub - 1) / interval;
+			r->timer = (uint8_t) (r->timer - ticks);
+			r->wrapped = false;
+			return;
+		}
+		r->timer = 0;
+		r->expired = true;
+		counts = n - wrap + 1;
+	}
+	if (counts > r->timer) {
+		r->flags |= 0x80;
+	}
+	r->wrapped = (uint8_t) (r->timer - counts) == 0xFF && counts > 0;
+	r->timer = (uint8_t) (r->timer - counts);
 }
 
 static void edge(struct Riot* r) {
@@ -46,6 +69,7 @@ void riotInputA(struct Riot* r, uint8_t value) {
 }
 
 uint8_t riotRead(struct Riot* r, uint16_t address) {
+	riotPay(r);
 	if (address & 4) {
 		if (address & 1) {
 			// INSTAT: reading clears the edge flag
@@ -78,6 +102,7 @@ uint8_t riotRead(struct Riot* r, uint16_t address) {
 }
 
 void riotWrite(struct Riot* r, uint16_t address, uint8_t value) {
+	riotPay(r);
 	if (address & 4) {
 		if (address & 0x10) {
 			// TIM1T, TIM8T, TIM64T, T1024T: the timer counts once right away, then every interval
