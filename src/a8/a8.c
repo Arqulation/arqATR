@@ -1246,11 +1246,14 @@ static void piaWrite(struct A8* a, uint16_t address, uint8_t value) {
 	}
 }
 
+static void pages(struct A8* a);
+
 static void bountyBob(struct A8* a, uint16_t address) {
 	// Two banked 4K windows, each with its four hotspots
 	if ((address & 0xE000) == 0x4000 && (address & 0xFFF) >= 0xFF6 && (address & 0xFFF) <= 0xFF9) {
 		int window = address >> 12 & 1;
 		a->map[window] = a->bobBase + (window ? 0x4000 : 0) + ((address & 0xFFF) - 0xFF6) * 0x1000;
+		pages(a);
 	}
 }
 
@@ -1308,6 +1311,48 @@ static uint8_t computerRead(struct A8* a, uint16_t address) {
 	}
 }
 
+// Where a page reads from when it is plain memory, as peek would find it
+static const uint8_t* pageAt(struct A8* a, int page) {
+	uint16_t address = (uint16_t) (page << 8);
+	if (!a->computer) {
+		if (page < 0x40) {
+			return &a->ram[address];
+		}
+		if (page < 0xC0) {
+			uint32_t at = a->map[(page - 0x40) >> 4];
+			bool hotspot = a->bountyBob && (page & 0xEF) == 0x4F;
+			return at == 0xFFFFFFFFu || hotspot ? NULL : &a->rom[at + (address & 0xF00)];
+		}
+		return page >= 0xF8 ? &a->bios[address & 0x700] : NULL;
+	}
+	if (page >= 0xD0 && page < 0xD8) {
+		return NULL;
+	}
+	uint8_t b = portB(a);
+	if (page >= 0x50 && page < 0x58 && a->xl && (b & 0x81) == 0x01) {
+		return &a->os[0x1000 + (address - 0x5000)];
+	}
+	if (page >= 0x80 && page < 0xC0) {
+		const uint8_t* at;
+		if (a8CartPage(a, address, &at)) {
+			return at;
+		}
+		if (address >= 0xA000 && a->haveBasic && (a->xl ? !(b & 2) : a->basicOn)) {
+			return &a->basic[address - 0xA000];
+		}
+	}
+	if (page >= 0xC0 && (a->xl ? (b & 1) : true)) {
+		return a->xl || address >= 0xD800 ? &a->os[address - 0xC000] : NULL;
+	}
+	return ramAt(a, address, false);
+}
+
+static void pages(struct A8* a) {
+	for (int i = 0; i < 256; i++) {
+		a->page[i] = pageAt(a, i);
+	}
+}
+
 // Whether an address is the I/O chips', which may change what calmCycles counted on
 static inline bool ioAddress(const struct A8* a, uint16_t address) {
 	return a->computer ? (address & 0xF800) == 0xD000 : address >= 0xC000 && address < 0xF000;
@@ -1315,6 +1360,11 @@ static inline bool ioAddress(const struct A8* a, uint16_t address) {
 
 static inline uint8_t busRead(struct A8* a, uint16_t address) {
 	cycle(a, true);
+	const uint8_t* page = a->page[address >> 8];
+	if (page) {
+		a->bus = page[address & 0xFF];
+		return a->bus;
+	}
 	if (ioAddress(a, address)) {
 		a->calm = 0;
 	}
@@ -1395,12 +1445,14 @@ static void computerWrite(struct A8* a, uint16_t address, uint8_t value) {
 		break;
 	case 0xD3:
 		piaWrite(a, address, value);
+		pages(a);
 		break;
 	case 0xD4:
 		anticWrite(a, address, value);
 		break;
 	case 0xD5:
 		a8CartControl(a, address, value);
+		pages(a);
 		break;
 	}
 }
@@ -1657,6 +1709,7 @@ static void power(struct A8* a) {
 	a->typed = 0;
 	a->typeHeld = 0;
 	a->typeWait = 0;
+	pages(a);
 	a8CpuReset(a, &a->cpu);
 }
 
@@ -2030,6 +2083,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->xex = xex;
 	a->tape = tape;
 	memcpy(a->disk, disks, sizeof(disks));
+	pages(a);
 	return true;
 }
 

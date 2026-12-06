@@ -202,6 +202,8 @@ struct A8 {
 	uint32_t romSize;
 	bool bountyBob;
 	uint32_t bobBase;
+	// Where each page reads from, or NULL where a read needs looking at (a8.c: pages)
+	const uint8_t* page[256];
 	struct A8Disk disk[4];
 	struct A8Tape tapeState;
 	// A CAS image in the program recorder (not in a save state)
@@ -254,6 +256,8 @@ void a8TapeReceiverReset(struct A8* a);
 enum A8Cart a8CartDetect(const uint8_t* rom, size_t size);
 // A byte from the cartridge's area ($8000-$BFFF), false if the cartridge doesn't drive it
 bool a8CartRead(struct A8* a, uint16_t address, uint8_t* value);
+// Whether the cartridge shows at a page, and where it reads from (NULL if not in one piece)
+bool a8CartPage(const struct A8* a, uint16_t address, const uint8_t** at);
 // An access to $D500-$D5FF
 void a8CartControl(struct A8* a, uint16_t address, uint8_t value);
 // A read of $D500-$D5FF: the board's register, or 0xFF where it has none

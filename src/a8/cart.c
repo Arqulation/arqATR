@@ -59,6 +59,44 @@ bool a8CartRead(struct A8* a, uint16_t address, uint8_t* value) {
 	}
 }
 
+bool a8CartPage(const struct A8* a, uint16_t address, const uint8_t** at) {
+	if (a->cartOff || !a->romSize) {
+		return false;
+	}
+	uint32_t size = a->romSize;
+	*at = NULL;
+	switch (a->cartKind) {
+	case A8_CART_8K:
+		if (address < 0xA000) {
+			return false;
+		}
+		if (!(size & 0xFF)) {
+			*at = &a->rom[(address - 0xA000u) % size];
+		}
+		return true;
+	case A8_CART_16K:
+		*at = &a->rom[address - 0x8000];
+		return true;
+	case A8_CART_XEGS:
+	case A8_CART_XEGS_SWITCH: {
+		uint32_t banks = size / 0x2000;
+		uint32_t bank = address < 0xA000 ? a->cartBank % banks : banks - 1;
+		*at = &a->rom[bank * 0x2000 + (address & 0x1FFF)];
+		return true;
+	}
+	case A8_CART_SIC: {
+		uint8_t state = a->cartBank;
+		if (address < 0xA000 ? !(state & 0x20) : (state & 0x40)) {
+			return false;
+		}
+		*at = &a->rom[(state & 0x1F) % (size / 0x4000) * 0x4000 + (address - 0x8000)];
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
 uint8_t a8CartControlRead(struct A8* a, uint16_t address) {
 	if (a->cartKind == A8_CART_SIC && (address & 0xE0) == 0) {
 		return a->cartBank;
