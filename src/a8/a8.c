@@ -1045,6 +1045,11 @@ static inline int calmCycles(const struct A8* a) {
 	return calmWithin(a, a->pokey.quiet);
 }
 
+// After an I/O access, unless it changed the interrupt line (which the next full cycle passes on)
+static inline int calmAfterIo(const struct A8* a) {
+	return a->cpu.irq == irqLine(a) ? calmCycles(a) : 0;
+}
+
 static void tickFull(struct A8* a);
 
 // One machine cycle passes: a calm one only counts
@@ -1126,6 +1131,7 @@ static void tickFull(struct A8* a) {
 		}
 		lineStart(a);
 	}
+	a->calm = calmCycles(a);
 	serialTicks(a);
 }
 
@@ -1602,7 +1608,8 @@ static inline uint8_t busRead(struct A8* a, uint16_t address) {
 		a->bus = page[address & 0xFF];
 		return a->bus;
 	}
-	if (ioAddress(a, address)) {
+	bool const io = ioAddress(a, address);
+	if (io) {
 		a->calm = 0;
 	}
 	uint8_t value;
@@ -1639,6 +1646,9 @@ static inline uint8_t busRead(struct A8* a, uint16_t address) {
 		value = 0xFF;
 	}
 	a->bus = value;
+	if (io) {
+		a->calm = calmAfterIo(a);
+	}
 	return value;
 }
 
@@ -1724,10 +1734,13 @@ static inline void store(struct A8* a, uint16_t address, uint8_t value) {
 
 static inline void busWrite(struct A8* a, uint16_t address, uint8_t value) {
 	cycle(a, false);
-	if (ioAddress(a, address)) {
-		a->calm = 0;
+	if (!ioAddress(a, address)) {
+		store(a, address, value);
+		return;
 	}
+	a->calm = 0;
 	store(a, address, value);
+	a->calm = calmAfterIo(a);
 }
 
 static void anticWrite(struct A8* a, uint16_t address, uint8_t value) {
