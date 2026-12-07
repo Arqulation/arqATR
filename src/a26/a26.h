@@ -214,7 +214,7 @@ enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port
 
 // cart.c
 // The board whose music the TIA samples
-enum { A26_SCHEME_DPC = 19, A26_SCHEME_CDF = 25 };
+enum { A26_SCHEME_DPC = 19, A26_SCHEME_DPCP = 24, A26_SCHEME_CDF = 25 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
 void a26CartReset(struct A26* a);
 // Every bus access passes the cartridge; a read gives ROM or RAM when the cartridge answers

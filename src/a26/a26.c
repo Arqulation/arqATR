@@ -50,7 +50,10 @@ static inline void hold(struct A26* a) {
 		tiaClocks(a, 3);
 		held++;
 	}
-	if (a->cart.scheme == A26_SCHEME_CDF) {
+	// The ARM boards' music clocks count the held cycles too
+	if (a->cart.scheme == A26_SCHEME_DPCP) {
+		a->cart.dpcpCycles += held;
+	} else if (a->cart.scheme == A26_SCHEME_CDF) {
 		a->cart.cdfCycles += held;
 	}
 	a->dpcHold = false;
