@@ -4,6 +4,7 @@
 #ifndef ARQ_ATR_A78_H
 #define ARQ_ATR_A78_H
 
+#include "a78/ym2151.h"
 #include "atr.h"
 #include "common/blip.h"
 #include "common/pokey.h"
@@ -79,6 +80,16 @@ struct A78 {
 	// RAM at $1000, which keeps the scores
 	bool hsc;
 	uint8_t hscRam[0x800];
+	// The XM expansion, for games whose header asks for it or for a YM2151: its control registers
+	// ($470, $471, $472, $478 and $47C), a POKEY at $450 and the YM2151 at $460; its 128K of RAM
+	// is kept apart, after the state
+	bool xm, ymUsed;
+	uint8_t xmCtrl1, xmCtrl2, xmCtrl3, xmCtrl4, xmCtrl5;
+	struct Ym2151 ym;
+	// The MARIA clock the YM2151 has run to, what is left over of a chip clock, and its output
+	uint64_t ymTime;
+	uint32_t ymRemainder;
+	int ymLevel;
 	uint32_t colors[256];
 	struct Blip blip;
 	uint8_t* rom;
@@ -90,6 +101,7 @@ struct A78 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	uint8_t* xmRam;
 	// Not in save states either: the picture, which each frame draws again
 	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 	uint8_t hscRom[0x1000];

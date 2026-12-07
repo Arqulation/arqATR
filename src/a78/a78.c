@@ -98,8 +98,141 @@ static void souperWrite(struct A78* a, uint16_t address, uint8_t value) {
 	}
 }
 
+// --- The XM expansion, as A7800 has it
+
+// The YM2151 run up to a MARIA clock, its samples laid into the sound at their place in the frame
+// (now is that clock's place); its clock is 3.58 MHz on NTSC and PAL machines alike
+static void ymSyncTo(struct A78* a, uint64_t time, uint32_t now) {
+	if (time <= a->ymTime) {
+		return;
+	}
+	uint64_t elapsed = time - a->ymTime;
+	a->ymTime = time;
+	if (!a->ymUsed) {
+		return;
+	}
+	const uint64_t num = 3579545, den = a->pal ? 7093788 : 7159090;
+	uint64_t total = a->ymRemainder + elapsed * num;
+	uint32_t clocks = (uint32_t) (total / den);
+	a->ymRemainder = (uint32_t) (total % den);
+	while (clocks) {
+		int sample;
+		if (ym2151Run(&a->ym, &clocks, &sample)) {
+			uint32_t back = (uint32_t) ((clocks * den + a->ymRemainder) / num);
+			uint32_t at = now > back ? now - back : 0;
+			int level = sample / 2;
+			if (level != a->ymLevel) {
+				blipDelta2(&a->blip, at, level - a->ymLevel, level - a->ymLevel);
+				a->ymLevel = level;
+			}
+		}
+	}
+}
+
+static void ymSync(struct A78* a) {
+	ymSyncTo(a, a->time, (uint32_t) (a->line * LINE_CLOCKS + a->lineClock));
+}
+
+// Where an XM RAM window at $4000 ($6000 for the second) reads from: the 8K page that Sally or
+// MARIA picked, with A7800's high-page bit; -1 when the window is off
+static int32_t xmAt(const struct A78* a, uint16_t address, bool maria) {
+	if (a->xmCtrl5 & 1) {
+		return address - 0x4000;
+	}
+	unsigned window = address >= 0x6000;
+	if (address >= 0x8000 || !(a->xmCtrl1 & (0x20 << window))) {
+		return -1;
+	}
+	unsigned page = ((maria ? a->xmCtrl3 : a->xmCtrl2) >> (window * 4)) & 15;
+	return (int32_t) ((address & 0x1FFF) + page * 0x2000);
+}
+
+// A read the XM answers, or -1
+static int xmRead(struct A78* a, uint16_t address) {
+	if (address < 0x480) {
+		if (address >= 0x450 && address < 0x460 && (a->xmCtrl1 & 0x10)) {
+			return pokeyRead(&a->pokey, address);
+		}
+		if ((address == 0x460 || address == 0x461) && (a->xmCtrl1 & 0x80)) {
+			ymSync(a);
+			return ym2151Read(&a->ym, address & 1);
+		}
+		return 0xFF;
+	}
+	if (address < 0x4000) {
+		return a->hsc && !(a->xmCtrl1 & 8) ? 0xFF : -1;
+	}
+	if (a->xmCtrl5 & 1) {
+		return a->xmRam[address - 0x4000];
+	}
+	int32_t at = xmAt(a, address, a->mariaFetch);
+	if (at < 0) {
+		return -1;
+	}
+	unsigned window = address >= 0x6000;
+	return a->xmRam[(uint32_t) at | ((a->xmCtrl1 >> window & 1u) << 8)];
+}
+
+static void pages(struct A78* a);
+
+// Whether a write was the XM's
+static bool xmWrite(struct A78* a, uint16_t address, uint8_t value) {
+	if (address < 0x480) {
+		if (address >= 0x450 && address < 0x460) {
+			if (a->xmCtrl1 & 0x10) {
+				pokeyWrite(&a->pokey, address, value);
+			}
+		} else if (address == 0x460 || address == 0x461) {
+			if (a->xmCtrl1 & 0x80) {
+				ymSync(a);
+				a->ymUsed = true;
+				ym2151Write(&a->ym, address & 1, value);
+			}
+		} else if (address >= 0x470) {
+			switch (address) {
+			case 0x470:
+				a->xmCtrl1 = value;
+				break;
+			case 0x471:
+				a->xmCtrl4 = value;
+				break;
+			case 0x472:
+				a->xmCtrl5 = value;
+				break;
+			case 0x478:
+				a->xmCtrl2 = value;
+				break;
+			case 0x47C:
+				a->xmCtrl3 = value;
+				break;
+			}
+			pages(a);
+		}
+		return true;
+	}
+	if (address < 0x4000) {
+		return false;
+	}
+	if (a->xmCtrl5 & 2) {
+		// The XM's write enable is off: nothing behind it sees the write either
+		return true;
+	}
+	int32_t at = xmAt(a, address, false);
+	if (at < 0) {
+		return false;
+	}
+	a->xmRam[at] = value;
+	return true;
+}
+
 static uint8_t cartRead(struct A78* a, uint16_t address) {
 	struct A78Cart* c = &a->cart;
+	if (a->xm) {
+		int value = xmRead(a, address);
+		if (value >= 0) {
+			return (uint8_t) value;
+		}
+	}
 	if (c->kind == A78_SOUPER && address >= 0x4000) {
 		return souperRead(a, address);
 	}
@@ -138,6 +271,9 @@ static void superGameBank(struct A78Cart* c, unsigned bank) {
 
 static void cartWrite(struct A78* a, uint16_t address, uint8_t value) {
 	struct A78Cart* c = &a->cart;
+	if (a->xm && xmWrite(a, address, value)) {
+		return;
+	}
 	if (c->pokeyAt && address >= c->pokeyAt && address < c->pokeyAt + 16) {
 		pokeyWrite(&a->pokey, address, value);
 		return;
@@ -252,13 +388,22 @@ static const uint8_t* pageAt(struct A78* a, unsigned page) {
 	if (a->hsc && page >= 0x10 && page < 0x18) {
 		return a->hscRam + (page - 0x10) * 0x100;
 	}
-	if (a->hsc && page >= 0x30 && page < 0x40) {
+	if (a->hsc && page >= 0x30 && page < 0x40 && (!a->xm || (a->xmCtrl1 & 8))) {
 		return a->hscRom + (page - 0x30) * 0x100;
 	}
 	if (page < 0x40 || c->kind == A78_SOUPER || (c->pokeyAt >> 8) == page) {
 		return NULL;
 	}
 	uint16_t address = page << 8;
+	if (a->xm) {
+		int32_t sally = xmAt(a, address, false), maria = xmAt(a, address, true);
+		unsigned window = address >= 0x6000;
+		if (sally >= 0) {
+			// Straight from the page only when MARIA sees the same one and no high-page bit is set
+			bool plain = (a->xmCtrl5 & 1) || (sally == maria && !(a->xmCtrl1 >> window & 1));
+			return plain ? a->xmRam + sally : NULL;
+		}
+	}
 	if (c->ramSize && address < 0x8000 && (c->ramSize == 0x4000 || address >= 0x6000 || c->mirrorRam)) {
 		return c->ramGuess ? NULL : c->ram + ((address - 0x4000) & (c->ramSize - 1));
 	}
@@ -278,7 +423,7 @@ static void pages(struct A78* a) {
 			continue;
 		}
 		a->page[i] = page;
-		if (a->jit && i >= 0x40) {
+		if (a->jit && i >= 0x30) {
 			for (unsigned k = 0; k < 0x100 >> JIT_CHUNK_SHIFT; k++) {
 				jitMapAt(a, (i << 8 >> JIT_CHUNK_SHIFT) + k);
 			}
@@ -333,12 +478,8 @@ static bool cartLoad(struct A78* a, const struct AtrGame* game, char* error, siz
 			// Many headers leave the TV type at NTSC; a name that says PAL is believed over it
 			a->pal = (data[57] & 1) || nameHas(game->name, "(pal") || nameHas(game->name, "(europe");
 		}
-		// The XM expansion: its RAM shows at $4000 and its POKEY at $450 (the 128K of RAM is
-		// banked in 16K pieces; the games here use the first)
-		if (data[0] >= 2 && (data[63] & 1)) {
-			type |= 0x0004 | (type & 0x0441 ? 0 : 0x0040);
-			c->ramGuess = true;
-		}
+		// The XM expansion when the header asks for it, or for a YM2151 (only the XM has one)
+		a->xm = (data[0] >= 2 && (data[63] & 1)) || (type & 0x0800);
 		data += 128;
 		size -= 128;
 	} else if (game->region == ATR_REGION_AUTO) {
@@ -418,6 +559,9 @@ static bool cartLoad(struct A78* a, const struct AtrGame* game, char* error, siz
 		c->ramSize = 0x2000;
 	}
 	c->pokeyAt = type & 0x0040 ? 0x0450 : type & 0x0400 ? 0x0440 : type & 0x8000 ? 0x0800 : type & 0x0001 ? 0x4000 : 0;
+	if (a->xm && !c->pokeyAt) {
+		c->pokeyAt = 0x0450;
+	}
 	c->type = type;
 	return true;
 }
@@ -1003,6 +1147,15 @@ static void power(struct A78* a) {
 	riotReset(&a->riot);
 	tiaSoundReset(&a->tia);
 	pokeyReset(&a->pokey);
+	// The XM starts a game as its own boot code leaves it: everything off but the High Score Cart
+	a->xmCtrl1 = 0x08;
+	a->xmCtrl2 = a->xmCtrl3 = a->xmCtrl4 = a->xmCtrl5 = 0;
+	if (a->xmRam) {
+		memset(a->xmRam, 0, 0x20000);
+	}
+	ym2151Reset(&a->ym);
+	a->ymUsed = false;
+	a->ymTime = a->time;
 	cartReset(a);
 	pages(a);
 	a->maria.vblank = true;
@@ -1091,7 +1244,7 @@ static void jitMapAt(struct A78* a, unsigned chunk) {
 		read = a->ram + 0x800 + (address & 0x7FF);
 	} else if (a->hsc && address >= 0x1000 && address < 0x1800) {
 		ram = a->hscRam + (address - 0x1000);
-	} else if (a->hsc && address >= 0x3000 && address < 0x4000) {
+	} else if (a->hsc && address >= 0x3000 && address < 0x4000 && a->page[address >> 8]) {
 		read = a->hscRom + (address - 0x3000);
 		code = true;
 	} else if (address >= 0x4000 && a->page[address >> 8]) {
@@ -1152,6 +1305,11 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 		a->hsc = true;
 		memcpy(a->hscRom, atari ? game->bios2 : builtIn, sizeof(a->hscRom));
 	}
+	if (a->xm && !(a->xmRam = calloc(1, 0x20000))) {
+		free(a->rom);
+		free(a);
+		return NULL;
+	}
 	a->lines = a->pal ? 313 : 263;
 	a->height = a->lines - 5 - A78_FIRST_LINE;
 	blipInit(&a->blip, a->pal ? 7093788.0 : 7159090.0, ATR_SAMPLE_RATE);
@@ -1170,6 +1328,10 @@ static void destroy(void* console) {
 			a->maria.readMode, a->maria.twoByteChars, a->maria.kangaroo, a->maria.charbase, a->cart.map[2]);
 		fprintf(stderr, "type %04X kind %d pokey %04X ram %X, %s%s\n", a->cart.type, a->cart.kind, a->cart.pokeyAt,
 			a->cart.ramSize, a->pal ? "PAL" : "NTSC", a->cpu.jammed ? ", CPU jammed" : "");
+		if (a->xm) {
+			fprintf(stderr, "xm %02X %02X %02X %02X %02X, YM %s\n", a->xmCtrl1, a->xmCtrl4, a->xmCtrl5, a->xmCtrl2,
+				a->xmCtrl3, a->ymUsed ? "used" : "unused");
+		}
 	}
 #ifdef A78_IOLOG
 	for (int i = 0; i < 0x400; i++) {
@@ -1181,6 +1343,7 @@ static void destroy(void* console) {
 	}
 #endif
 	jitDestroy(a->jit);
+	free(a->xmRam);
 	free(a->rom);
 	free(a);
 }
@@ -1223,6 +1386,9 @@ static void run(void* console, const struct AtrInput* input) {
 			a78CpuStep(a, &a->cpu);
 		}
 	}
+	// The frame ended at line 0; the CPU may have run a few clocks past it
+	uint32_t past = (uint32_t) (a->line * LINE_CLOCKS + a->lineClock);
+	ymSyncTo(a, a->time - past, (uint32_t) a->lines * LINE_CLOCKS);
 	blipEnd(&a->blip, (uint32_t) a->lines * LINE_CLOCKS);
 }
 
@@ -1248,20 +1414,28 @@ static double fps(void* console) {
 enum { STATE_SIZE = offsetof(struct A78, jit) };
 
 static size_t stateSize(void* console) {
-	return STATE_SIZE;
+	struct A78* a = console;
+	return STATE_SIZE + (a->xm ? 0x20000 : 0);
 }
 
 static bool stateSave(void* console, uint8_t* data) {
+	struct A78* a = console;
 	memcpy(data, console, STATE_SIZE);
+	if (a->xm) {
+		memcpy(data + STATE_SIZE, a->xmRam, 0x20000);
+	}
 	return true;
 }
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A78* a = console;
-	if (size != STATE_SIZE) {
+	if (size != stateSize(a)) {
 		return false;
 	}
 	uint8_t* rom = a->rom;
+	if (a->xmRam) {
+		memcpy(a->xmRam, data + STATE_SIZE, 0x20000);
+	}
 	if (a->jit) {
 		jitReloading(a->jit, a->ram, data + offsetof(struct A78, ram), sizeof(a->ram));
 	}
