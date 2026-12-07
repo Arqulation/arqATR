@@ -573,6 +573,21 @@ static void unlinkOut(struct Block* block) {
 	}
 }
 
+// Takes a link out of the incoming list of the block it was made to
+static void unlinkIn(struct Link* link) {
+	for (struct Link** at = &link->to->incoming; *at; at = &(*at)->nextIn) {
+		if (*at == link) {
+			*at = link->nextIn;
+			break;
+		}
+	}
+	link->to = NULL;
+}
+
+static bool live(const struct Block* block) {
+	return block->valid && !block->parked;
+}
+
 static void freeBlock(struct Block* block) {
 	free(block->links);
 	free(block);
@@ -665,14 +680,12 @@ void jitFlush(struct Jit* jit) {
 }
 
 // Puts a block compiled from ROM aside while its chunks show something else: no jumps reach it, but
-// it keeps its code and its own links.
+// it keeps its code and its links both ways, which jump again when it is back.
 static void parkBlock(struct Jit* jit, struct Block* block) {
 	jit->lookup[block->pc] = jit->missRoutine;
 	for (struct Link* link = block->incoming; link; link = link->nextIn) {
 		backendPatch(link->site, link->stub);
-		link->to = NULL;
 	}
-	block->incoming = NULL;
 	for (struct Block** at = &jit->pages[block->pc >> 8]; *at; at = &(*at)->nextInPage) {
 		if (*at == block) {
 			*at = block->nextInPage;
@@ -715,6 +728,17 @@ static struct Block* unpark(struct Jit* jit, uint16_t pc) {
 		jit->pages[pc >> 8] = b;
 		jit->lookup[pc] = b->entry;
 		markCode(jit, b);
+		for (struct Link* link = b->incoming; link; link = link->nextIn) {
+			if (live(link->from)) {
+				backendPatch(link->site, b->entry);
+			}
+		}
+		for (int i = 0; i < b->linkCount; i++) {
+			struct Link* link = &b->links[i];
+			if (link->to && live(link->to)) {
+				backendPatch(link->site, link->to->entry);
+			}
+		}
 		return b;
 	}
 	return NULL;
@@ -1057,9 +1081,14 @@ bool jitRun(struct Jit* jit) {
 		}
 		if (flushes == jit->flushes && link->from->valid && !link->from->parked) {
 			backendPatch(link->site, target->entry);
-			link->to = target;
-			link->nextIn = target->incoming;
-			target->incoming = link;
+			if (link->to != target) {
+				if (link->to) {
+					unlinkIn(link);
+				}
+				link->to = target;
+				link->nextIn = target->incoming;
+				target->incoming = link;
+			}
 		}
 		entry = target->entry;
 	}
