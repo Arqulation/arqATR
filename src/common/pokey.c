@@ -577,8 +577,26 @@ static void pay(struct Pokey* p) {
 	p->owedCycles = 0;
 }
 
-// The cycles to come before a wait under way ends or a counter of the mask's runs out
-static uint16_t cyclesUntil(const struct Pokey* p, uint8_t mask) {
+// The cycles to come before a counter runs out or a wait under way ends, which run quiet with the
+// counting owed; and those before a timer interrupt could be raised (the serial interrupts and
+// two-tone are left to the quiet cycles)
+static void quietCycles(const struct Pokey* p, uint16_t* quietOut, uint16_t* irqOut) {
+	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
+		*quietOut = *irqOut = 0;
+		return;
+	}
+	uint8_t const quietMask = ~lazyChannels(p) & 15;
+	uint8_t irqMask = 0;
+	bool const irqOwn = !(p->irqen & 0x18) && !(p->skctl & 8);
+	if (irqOwn) {
+		irqMask = (p->irqen & 3) | (p->irqen & 4) << 1;
+		if ((irqMask & 2) && (p->audctl & AUDCTL_JOIN_12)) {
+			irqMask |= 1;
+		}
+		if ((irqMask & 8) && (p->audctl & AUDCTL_JOIN_34)) {
+			irqMask |= 4;
+		}
+	}
 	uint32_t quiet = 65535;
 	uint8_t const waits[3] = { p->serTick, p->twoTone, p->resetWait };
 	for (int i = 0; i < 3; i++) {
@@ -590,59 +608,42 @@ static uint16_t cyclesUntil(const struct Pokey* p, uint8_t mask) {
 		if (p->audfWait[i]) {
 			quiet = p->audfWait[i] - 1u < quiet ? p->audfWait[i] - 1u : quiet;
 		}
-		if (!(mask >> i & 1)) {
-			continue;
-		}
-		if (p->borrow[i]) {
-			quiet = p->borrow[i] - 1u < quiet ? p->borrow[i] - 1u : quiet;
-			continue;
-		}
-		if (!counting(p, i)) {
-			continue;
-		}
-		uint32_t left = p->counter[i] > 0 ? (uint32_t) p->counter[i] - 1 : 0;
-		uint32_t cycles;
-		if (fastChannel(p, i)) {
-			cycles = left;
-		} else if ((p->skctl & 3) == 0) {
-			continue;
-		} else {
-			// The base clock's next tick, and those after it, a period apart
-			uint32_t period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
-			uint32_t next = period - (p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64);
-			cycles = next - 1 + period * left;
-		}
-		quiet = cycles < quiet ? cycles : quiet;
 	}
 	if (p->serial) {
 		quiet = p->serial - 1u < quiet ? p->serial - 1u : quiet;
 	}
-	return (uint16_t) quiet;
-}
-
-// The cycles to come before a counter runs out or a wait under way ends: those run quiet, the
-// counting owed
-static uint16_t quietCycles(const struct Pokey* p) {
-	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
-		return 0;
+	uint32_t irq = quiet;
+	for (int i = 0; i < 4; i++) {
+		if (!((quietMask | irqMask) >> i & 1)) {
+			continue;
+		}
+		uint32_t cycles;
+		if (p->borrow[i]) {
+			cycles = p->borrow[i] - 1u;
+		} else if (!counting(p, i)) {
+			continue;
+		} else {
+			uint32_t left = p->counter[i] > 0 ? (uint32_t) p->counter[i] - 1 : 0;
+			if (fastChannel(p, i)) {
+				cycles = left;
+			} else if ((p->skctl & 3) == 0) {
+				continue;
+			} else {
+				// The base clock's next tick, and those after it, a period apart
+				uint32_t period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
+				uint32_t next = period - (p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64);
+				cycles = next - 1 + period * left;
+			}
+		}
+		if ((quietMask >> i & 1) && cycles < quiet) {
+			quiet = cycles;
+		}
+		if ((irqMask >> i & 1) && cycles < irq) {
+			irq = cycles;
+		}
 	}
-	return cyclesUntil(p, ~lazyChannels(p) & 15);
-}
-
-// The cycles to come before a timer interrupt could be raised; the serial interrupts and two-tone
-// are left to the quiet cycles
-static uint16_t irqCycles(const struct Pokey* p, uint16_t quiet) {
-	if ((p->irqen & 0x18) || (p->skctl & 8) || ((p->skctl & 3) == 0 && p->shutOff < 16)) {
-		return quiet;
-	}
-	uint8_t mask = (p->irqen & 3) | (p->irqen & 4) << 1;
-	if ((mask & 2) && (p->audctl & AUDCTL_JOIN_12)) {
-		mask |= 1;
-	}
-	if ((mask & 8) && (p->audctl & AUDCTL_JOIN_34)) {
-		mask |= 4;
-	}
-	return cyclesUntil(p, mask);
+	*quietOut = (uint16_t) quiet;
+	*irqOut = irqOwn ? (uint16_t) irq : (uint16_t) quiet;
 }
 
 void pokeyFullCycle(struct Pokey* p) {
@@ -789,8 +790,8 @@ void pokeyFullCycle(struct Pokey* p) {
 		}
 		p->irqst &= ~0x08;
 	}
-	p->quiet = quietCycles(p);
-	uint16_t const irq = irqCycles(p, p->quiet);
+	uint16_t irq;
+	quietCycles(p, &p->quiet, &irq);
 	p->irqLater = irq > p->quiet ? irq - p->quiet : 0;
 }
 
