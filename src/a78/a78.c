@@ -249,6 +249,12 @@ static const uint8_t* pageAt(struct A78* a, unsigned page) {
 	if (page >= 0x28 && page < 0x30) {
 		return a->ram + 0x800 + (page & 7) * 0x100;
 	}
+	if (a->hsc && page >= 0x10 && page < 0x18) {
+		return a->hscRam + (page - 0x10) * 0x100;
+	}
+	if (a->hsc && page >= 0x30 && page < 0x40) {
+		return a->hscRom + (page - 0x30) * 0x100;
+	}
 	if (page < 0x40 || c->kind == A78_SOUPER || (c->pokeyAt >> 8) == page) {
 		return NULL;
 	}
@@ -884,6 +890,10 @@ static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 	a->bus = value;
 	if (address >= 0x3000 || (a->cart.pokeyAt == 0x0800 && address >= 0x800 && address < 0x810)) {
 		cartWrite(a, address, value);
+	} else if (address >= 0x1000 && address < 0x1800) {
+		if (a->hsc) {
+			a->hscRam[address - 0x1000] = value;
+		}
 	} else if (address >= 0x1800) {
 		unsigned at = address < 0x2800 ? address - 0x1800u : 0x800u + (address & 0x7FF);
 		a->ram[at] = value;
@@ -1079,6 +1089,11 @@ static void jitMapAt(struct A78* a, unsigned chunk) {
 		code = !((address & 0xFF00) == 0x2000 || (address & 0xFF00) == 0x2100) || !(address & 0xC0);
 	} else if (address >= 0x2800 && address < 0x3000) {
 		read = a->ram + 0x800 + (address & 0x7FF);
+	} else if (a->hsc && address >= 0x1000 && address < 0x1800) {
+		ram = a->hscRam + (address - 0x1000);
+	} else if (a->hsc && address >= 0x3000 && address < 0x4000) {
+		read = a->hscRom + (address - 0x3000);
+		code = true;
 	} else if (address >= 0x4000 && a->page[address >> 8]) {
 		read = a->page[address >> 8] + (address & 0xFF);
 		code = read >= a->cart.rom && read < a->cart.rom + a->cart.size;
@@ -1124,6 +1139,18 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	if (!cartLoad(a, game, error, errorSize)) {
 		free(a);
 		return NULL;
+	}
+	// A High Score Cart unless the game saves to a SaveKey or the player took it out: Atari's ROM when
+	// the frontend gives it, arqATR's own otherwise
+	const char* hsc = game->option ? game->option("a78_hsc") : NULL;
+	if (!a->saveKey && !(hsc && !strcmp(hsc, "off"))) {
+		static const uint8_t builtIn[] = {
+#include "hsc.inc"
+		};
+		_Static_assert(sizeof(builtIn) == sizeof(a->hscRom), "hsc.inc is the cart's 4K");
+		bool atari = game->bios2 && game->bios2Size == sizeof(a->hscRom);
+		a->hsc = true;
+		memcpy(a->hscRom, atari ? game->bios2 : builtIn, sizeof(a->hscRom));
 	}
 	a->lines = a->pal ? 313 : 263;
 	a->height = a->lines - 5 - A78_FIRST_LINE;
@@ -1259,6 +1286,10 @@ static uint8_t* memory(void* console, enum AtrMemory which, size_t* size) {
 	if (which == ATR_MEMORY_SAVE && a->saveKey) {
 		*size = sizeof(a->key.data);
 		return a->key.data;
+	}
+	if (which == ATR_MEMORY_SAVE && a->hsc) {
+		*size = sizeof(a->hscRam);
+		return a->hscRam;
 	}
 	if (which != ATR_MEMORY_RAM) {
 		return NULL;

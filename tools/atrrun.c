@@ -32,7 +32,7 @@ static double monotonicSeconds(void) {
 // of all its sound. The checks and the test suites are built on it.
 //   --system 2600|5200|7800|lynx|800   instead of telling by the file
 //   --bios <file>                  the console's BIOS or boot ROM
-//   --bios2 <file>                 a second ROM (the 8-bit computers' BASIC)
+//   --bios2 <file>                 a second ROM (the 8-bit computers' BASIC, Atari's 7800 High Score Cart)
 //   --disk <file>                  a disk in the 8-bit computers' drive 1 beside a program file
 //   --region ntsc|pal|secam
 //   --mode exact|balanced|fast     how closely the console is followed (exact by default)
@@ -46,6 +46,8 @@ static double monotonicSeconds(void) {
 //                                  "frame disk n": the game's disk (0), the save disk (1) or none
 //                                  (FF) put in drive 1
 //   --dump <file>                  the console's RAM after the last frame
+//   --save <file>                  the save memory: read before the first frame if the file is
+//                                  there, written after the last
 //   --state-check                  saves and reloads a state every frame; the hashes must not change
 //   --runahead                     runs each frame, takes it back with a state and runs it again, as
 //                                  run-ahead does; the hashes must not change
@@ -132,6 +134,7 @@ int main(int argc, char** argv) {
 	const char* wav = NULL;
 	const char* inputPath = NULL;
 	const char* dump = NULL;
+	const char* savePath = NULL;
 	const char* systemName = NULL;
 	long frames = 60, hashEvery = 0, ppmEvery = 0, ppmFrom = 0, ppmTo = -1;
 	bool stateCheck = false, runAhead = false, framesGiven = false, hostStats = false;
@@ -169,6 +172,8 @@ int main(int argc, char** argv) {
 			inputPath = argv[++i];
 		} else if (!strcmp(a, "--dump") && i + 1 < argc) {
 			dump = argv[++i];
+		} else if (!strcmp(a, "--save") && i + 1 < argc) {
+			savePath = argv[++i];
 		} else if (!strcmp(a, "--state-check")) {
 			stateCheck = true;
 		} else if (!strcmp(a, "--runahead")) {
@@ -231,6 +236,16 @@ int main(int argc, char** argv) {
 	if (!console) {
 		fprintf(stderr, "%s: %s\n", path, error);
 		return 1;
+	}
+	size_t saveSize = 0;
+	uint8_t* save = savePath && core->memory ? core->memory(console, ATR_MEMORY_SAVE, &saveSize) : NULL;
+	if (save) {
+		size_t fileSize = 0;
+		uint8_t* file = readFile(savePath, &fileSize);
+		if (file) {
+			memcpy(save, file, fileSize < saveSize ? fileSize : saveSize);
+			free(file);
+		}
 	}
 
 	struct Event* events = NULL;
@@ -370,6 +385,13 @@ int main(int argc, char** argv) {
 			fwrite(ram, 1, ramSize, f);
 		}
 		if (f) {
+			fclose(f);
+		}
+	}
+	if (save) {
+		FILE* f = fopen(savePath, "wb");
+		if (f) {
+			fwrite(save, 1, saveSize, f);
 			fclose(f);
 		}
 	}

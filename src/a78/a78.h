@@ -75,6 +75,10 @@ struct A78 {
 	// A SaveKey (or AtariVox) in the second port, for games whose header asks for one
 	bool saveKey;
 	struct SaveKey key;
+	// A High Score Cart between the console and the game: its ROM at $3000 and its battery-backed
+	// RAM at $1000, which keeps the scores
+	bool hsc;
+	uint8_t hscRam[0x800];
 	uint32_t colors[256];
 	struct Blip blip;
 	uint8_t* rom;
@@ -88,6 +92,7 @@ struct A78 {
 	bool jitOpen;
 	// Not in save states either: the picture, which each frame draws again
 	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
+	uint8_t hscRom[0x1000];
 };
 
 #endif

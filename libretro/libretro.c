@@ -59,7 +59,7 @@ static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 static struct retro_core_option_v2_category optionCategories[] = {
 	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
 	{ "input", "Input", "What is plugged into the 2600's ports, and how the paddles turn." },
-	{ "media", "Media and Saves", "The cartridge in the slot." },
+	{ "media", "Media and Saves", "The cartridge in the slot, and the 7800's High Score Cart." },
 	{ NULL, NULL, NULL },
 };
 
@@ -83,6 +83,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
+	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
+		NULL, "media", { { "builtin", "Built-in" }, { "atari", "Atari's" }, { "off", "Off" }, { NULL, NULL } }, "builtin" },
 	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies on Restart.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "One 16K chip" }, { "2", "Two 8K chips" }, { NULL, NULL } }, "auto" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
@@ -292,7 +294,21 @@ static void loadBios(enum AtrRegion region) {
 	} else if (core->system == ATR_800) {
 		names[0] = optionIs(environ_cb, "arq_atr_a8_machine", "800") ? "ATARIOSB.ROM" : "ATARIXL.ROM";
 	}
+	free(bios2);
+	bios2 = NULL;
+	bios2Size = 0;
 	const char* dir = NULL;
+	if (core->system == ATR_7800 && optionIs(environ_cb, "arq_atr_a78_hsc", "atari")) {
+		char path[1024];
+		if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir) {
+			snprintf(path, sizeof(path), "%s/%s", dir, "hiscore.rom");
+			bios2 = arqReadFile(path, &bios2Size);
+		}
+		if (bios2Size != 4096) {
+			message("arqATR: hiscore.rom isn't a 4K file in the system folder; using the built-in High Score Cart");
+		}
+		return;
+	}
 	if (!names[0] || !environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir) {
 		return;
 	}
@@ -304,9 +320,6 @@ static void loadBios(enum AtrRegion region) {
 	if (!bios && core->system == ATR_5200) {
 		message("arqATR: 5200.rom isn't in the system folder; games may not start");
 	}
-	free(bios2);
-	bios2 = NULL;
-	bios2Size = 0;
 	if (core->system == ATR_800) {
 		char path[1024];
 		snprintf(path, sizeof(path), "%s/%s", dir, "ATARIBAS.ROM");

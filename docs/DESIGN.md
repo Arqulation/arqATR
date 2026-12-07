@@ -18,7 +18,8 @@ src/a26/           Atari 2600: 6507, TIA, RIOT, cartridge boards
 src/a8/            Atari 5200 and 400/800/XL/XE: Sally, ANTIC, GTIA, POKEY; the computers' PIA,
                    cartridges (cart.c), an 810 disk drive on the serial bus (sio.c), the program
                    recorder (tape.c) and the XEX loader (a8.c)
-src/a78/           Atari 7800: Sally, MARIA, TIA sound, RIOT, cartridge boards and their sound chips
+src/a78/           Atari 7800: Sally, MARIA, TIA sound, RIOT, cartridge boards and their sound chips;
+                   the High Score Cart's ROM (hsc.s, built by tools/asm6502.py into hsc.inc)
 src/lynx/          Atari Lynx: 65SC02, Mikey, Suzy, cartridge, EEPROM
 tools/atrrun.c     the headless runner: frame and sound hashes, pictures, scripted input
 tests/             the CPU against SingleStepTests, and each console's test ROM lists
@@ -88,6 +89,26 @@ The files are laid out as arqGBA's are: `jit.h` is what a console sees, `jit-int
 | 5200, 400/800/XL/XE | Altirra | atari800 | Altirra Hardware Reference Manual |
 | 7800 | A7800 | JS7800, Test7800 | 7800.8bitdev.org: Software Guide, A78 header, Common Emulator Development Issues |
 | Lynx | Gearlynx | Felix, Holani | the Epyx hardware documents (handy-docs), lynx-tests' measured-timing guides |
+
+## The 7800 High Score Cart
+
+Atari's High Score Cart sits between the console and the game: a 4K ROM at `$3000` and 2K of
+battery-backed RAM at `$1000`. Games call the ROM at its top (`$3FF7` status, `$3FFA` show the
+table, `$3FFD` enter a score, `$3FEB` put the cart's display registers back from an interrupt), and
+some homebrews read and write the RAM themselves, so arqATR's own ROM (`src/a78/hsc.s`) keeps the
+same RAM layout and gives the same answers. It was written from the outside: Atari's ROM was run in
+a test cartridge as a black box (what each call returns, the RAM it changes, how long it takes),
+next to the game-side code that calls it. Its code was not read. The screen and the initials entry
+are arqATR's own, but the screen's top follows Atari's: the game's display list list copied until
+65 lines are in (or, with none, the game's name), and a display list interrupt on the cart's first
+line if the game's first has one, so the game's own handler can call `$3FEB`.
+
+The RAM: `$1002-$1006` hold the signature `68 83 AA 55 9C` and `$1008` the owner's name (nine
+characters). A directory of 69 slots fills from the top down, in four arrays: game ID high
+(`$1029`) and low (`$106E`), level (`$10B3`, `$7F` for a free slot) and age (`$10F8`, 1 for the slot
+used last; the oldest goes when all are taken). Slot n's five records are at `$113D + 25n`: two
+bytes of initials (three 5-bit letters) and a 3-byte binary score, low byte first. Entering any
+score but 0 copies the table's last record to `$17FA` first.
 
 ## Checks
 

@@ -53,7 +53,8 @@ def events():
 def run(game):
     tmp = tempfile.mkdtemp(dir='/dev/shm')
     try:
-        subprocess.run([atrrun, '--system', '7800', '--input', script, '--ppm-range', str(frames), str(frames),
+        # A7800 runs the game without a High Score Cart
+        subprocess.run([atrrun, '--system', '7800', '--option', 'a78_hsc=off', '--input', script, '--ppm-range', str(frames), str(frames),
                         tmp + '/a', game, str(frames)], capture_output=True, timeout=300)
         lua(events(), tmp + '/run.lua')
         # A7800 has the PAL console as its own system
