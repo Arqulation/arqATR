@@ -111,7 +111,7 @@ static void playerTick(struct Tia* t, int i) {
 }
 
 // A missile's clock; regular is false for one of HMOVE's extra clocks. A regular clock arriving
-// while HMOVE is still rippling can cut the missile short or widen it (the Cosmic Ark stars).
+// while HMOVE is still rippling can cut the missile short or widen it (some starfields use it).
 static inline bool missileStep(struct TiaObject* o, int hctr, bool enabled, bool resmp, bool regular) {
 	bool starfield = o->moving && regular;
 	bool visible = o->rendering && (o->render >= 0

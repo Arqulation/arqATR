@@ -2313,7 +2313,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 	const uint8_t* data = game->data;
 	size_t size = game->size;
 	bool tape = size >= 8 && !memcmp(data, "FUJI", 4);
-	// A program file starts $FF $FF, but so can a bare cartridge image (Kaboom!'s does): one the
+	// A program file starts $FF $FF, but so can a bare cartridge image: one the
 	// size of a cartridge is a program only when its name says so
 	bool xex = !tape && size >= 6 && data[0] == 0xFF && data[1] == 0xFF
 		&& (size % 0x2000 || nameHas(game->name, ".xex") || nameHas(game->name, ".com") || nameHas(game->name, ".exe"));
@@ -2414,7 +2414,7 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 		a->map[i] = 0xFFFFFFFFu;
 	}
 	if (size >= 0xA000) {
-		// Bounty Bob Strikes Back: two banked 4K windows over 16K each, and 8K fixed
+		// The 40K board: two banked 4K windows over 16K each, and 8K fixed
 		// Dumps come in two orders: the fixed 8K last or first. The start address at $BFFE says which.
 		a->bountyBob = true;
 		uint16_t start = a->rom[0x9FFE] | a->rom[0x9FFF] << 8;

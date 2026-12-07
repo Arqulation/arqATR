@@ -118,13 +118,13 @@ Behaviours to get right [M unless marked]:
 - Playfield and score-mode timing, PF register write delays, VDELP/VDELBL latching, colour write delays (Stella has a "delayed background colour" glitch option [S]).
 - Collision latches at pixel resolution; CXCLR timing.
 - INPT0–3 paddle capacitor charging and the VBLANK dump bit; INPT4/5 latching.
-- RIOT timer: interval change on underflow, reading INTIM at the wrap cycle, TIMINT flag behaviour (see the Berzerk INTIM thread, https://forums.atariage.com/topic/169798-intim-issue-in-berzerk/ [S]).
+- RIOT timer: interval change on underflow, reading INTIM at the wrap cycle, TIMINT flag behaviour (see the AtariAge INTIM thread, https://forums.atariage.com/topic/169798-intim-issue-in-berzerk/ [S]).
 - Undriven TIA data-bus bits reading the last bus value.
 - TIA audio: 4-bit/5-bit polynomial counters, AUDC modes, volume-only sample playback (Quadrun), the two-per-scanline audio clock.
 - NTSC/PAL/SECAM palettes and frame-size autodetection.
 - Bus stuffing (BUS mapper) and its dependence on console/TIA electrical behaviour.
 
-Suggested regression titles [M]: Cosmic Ark (starfield), Pole Position, He-Man, Kool-Aid Man, Extra Terrestrials (RSYNC [S]), Pitfall II (DPC), Quadrun (voice), Supercharger titles (Dragonstomper, Escape from the Mindmaster), Meltdown, Stay Frosty 2 (DPC+), Draconian and Mappy (CDFJ), Chetiry, a MovieCart sample, and recent ELF homebrew. Add 2600 demos that lean on HMOVE tricks.
+Suggested regression cases [M]: a starfield drawn with HMOVE tricks, RSYNC use [S], the DPC board, sampled voice, Supercharger loads, DPC+ and CDFJ games, a MovieCart sample, and recent ELF homebrew. Add 2600 demos that lean on HMOVE tricks.
 
 ### 5. BIOS
 
@@ -188,7 +188,7 @@ Hardware facts to build on [M]:
 - Controllers: non-centring analog sticks read through POKEY pots, the 15-key keypad through POKEY's keyboard scan, top fire buttons via the BREAK/shift lines, Trak-Ball as a pot-rate device.
 - 4-port versus 2-port: different BIOS revisions and controller-port wiring; a few titles are incompatible with the later BIOS or with 2-port consoles.
 
-Suggested regression titles [M, none verified this session]: Pitfall!, Mountain King, K-Razy Shoot-Out (2-port/rev A sensitivity), Bounty Bob Strikes Back (40 KB bankswitching), Missile Command and Centipede (Trak-Ball), Star Raiders (keypad), Moon Patrol (two fire buttons), Rescue on Fractalus and Ballblazer (POKEY and raster timing), Space Dungeon (dual sticks), plus Atari 8-bit demos ported to the 5200 for ANTIC/GTIA stress.
+Suggested regression cases [M, none verified this session]: 2-port/rev A sensitivity, 40 KB bankswitching, Trak-Ball games, the keypad, two fire buttons, POKEY and raster timing, dual sticks, plus Atari 8-bit demos ported to the 5200 for ANTIC/GTIA stress.
 
 ### 5. BIOS
 
@@ -267,20 +267,18 @@ No self-checking 7800 suite turned up. The Common Emulator Development Issues pa
 
 From the wiki's Common Emulator Development Issues page [V]:
 
-| Title | What it exposes |
+| Kind of game | What it exposes |
 |---|---|
-| Choplifter | DMA penalties (horizon line); TIA address space must float |
-| Xenophobe, Alien Brigade, Summer Games, Ace of Aces, Karateka | DMA penalties and timing |
-| Ninja Golf, Crossbow | Non-zero DL terminators: MARIA ignores bits 7 and 5, so test `!(value & 0x5F)` |
-| Planet Smashers | Bankswitch hotspot must decode across $8000–$BFFF |
-| One on One, Worm! | RIOT two-button handling and default RIOT state |
-| Pole Position II | First frame must start in VBLANK; SWCHA must update more than once a frame |
-| M.I.A. | DMA penalties; undriven TIA bits must reflect the last bus byte |
-| Klax (prototype) | Start-up race; sensitive to initial beam position |
-| Tower Toppler | Composite artifacting in 320 modes |
-| Ballblazer | POKEY RANDOM |
-| E.X.O., A.R.T.I. (homebrew) | Cycle-accurate POKEY: 16-bit joined channels, 1.79 MHz clocking, two-tone, filters |
-| Scrapyard Dog | Header-read DMA penalty (water effect) [S] |
+| Heavy DMA (horizon lines, busy screens) | DMA penalties and timing; TIA address space must float |
+| Display lists ended by a non-zero byte | MARIA ignores bits 7 and 5 of the terminator, so test `!(value & 0x5F)` |
+| SuperGame boards | Bankswitch hotspot must decode across $8000–$BFFF |
+| Two-button games | RIOT two-button handling and default RIOT state |
+| A cartridge that starts racing the beam | First frame must start in VBLANK; SWCHA must update more than once a frame |
+| Games reading undriven bits | Undriven TIA bits must reflect the last bus byte |
+| A prototype with a start-up race | Sensitive to initial beam position |
+| 320-mode games | Composite artifacting in 320 modes |
+| POKEY games | POKEY RANDOM; cycle-accurate POKEY: 16-bit joined channels, 1.79 MHz clocking, two-tone, filters |
+| Water effects | Header-read DMA penalty [S] |
 
 Further behaviours [M unless marked]: Kangaroo mode and colour-burst kill (CTRL), 160A/B and 320A/B/C/D decoding, the border colour bit, line-RAM double buffering, MSTAT VBLANK, INPTCTRL lock sequence and the BIOS-to-cart handover, 2600 mode entry, TIA audio mixed with POKEY/YM2151/Covox, the BIOS cartridge signature check on NTSC, High Score Cart RAM/ROM at $1000–$3FFF, AtariVox/SaveKey, XM (POKEY, YM2151, extra RAM, control register), BupChip, SOUPER, banksets (separate ROM views for Sally and MARIA), POKEY at $450, $440, $800 and $4000.
 
@@ -290,11 +288,11 @@ Further behaviours [M unless marked]: Kangaroo mode and colour-burst kill (CTRL)
 |---|---|---|---|
 | NTSC: `7800 BIOS (U).rom` (MAME `7800.u7`) | 4 KB | MD5 `0763f1ffb006ddbe32e52d497ee848ae`; CRC32 `5d13730c`; SHA-1 `d9d134bb6b36907c615a594cc7688f7bfcef5b43` | libretro ProSystem docs [V]; MAME [V] |
 | PAL: `7800 BIOS (E).rom` (MAME `c300558-001b.u7`) | 16 KB | CRC32 `d5b61170`; SHA-1 `5a140136a16d1d83e4ff32a19409ca376a8df874`; MD5 `397bb566584be7b9764e7a68974c4263` | MAME [V]; MD5 and libretro filename [M] |
-| Prototype with Asteroids (`c300558-001a.u7`) | 16 KB | CRC32 `a0e10edf` | MAME [V] |
+| Prototype with a built-in game (`c300558-001a.u7`) | 16 KB | CRC32 `a0e10edf` | MAME [V] |
 
 The BIOS is optional in ProSystem and A7800 [V]. The pairing of the MD5 and CRC for the NTSC file comes from two sources and was not checked against an actual file.
 
-Open replacement: 7800OpenBIOS by Mike Saarna, https://github.com/7800-devtools/7800OpenBIOS. The BIOS source is CC0; the bundled KiloParsec game is not and may be distributed only as part of the BIOS [V]. Building without the game blobs gives a CC0 BIOS; I did not check that the build supports that.
+Open replacement: 7800OpenBIOS by Mike Saarna, https://github.com/7800-devtools/7800OpenBIOS. The BIOS source is CC0; the bundled game is not and may be distributed only as part of the BIOS [V]. Building without the game blobs gives a CC0 BIOS; I did not check that the build supports that.
 
 ### 6. ROM formats
 
@@ -385,7 +383,7 @@ Drawn from the lynx-tests suite list [V], which doubles as an implementer's chec
 
 Additional areas [M]: cartridge addressing through the shift-register strobe and ripple counter with AUDIN as an extra bank bit; EEPROM types 93C46 to 93C86 on the cart; the boot ROM's header decryption; LCD rotation and left-handed flip; the sprite-engine "shadow" bug (MAME's comment describes the missing inverter on the E pen [V]).
 
-Named titles: the only one confirmed this session is **Alpine Games**, whose protection SCB is reproduced in sprites2 test 8 [V]; RoadBlasters is reported glitchy under Handy [S]. Beyond those I have no verified list. Candidates to try [M]: Lemmings, Stun Runner, Blue Lightning, Battlezone 2000, Warbirds and Checkered Flag over ComLynx, Chip's Challenge, plus 42Bastian's demos and recent homebrew using EEPROM saves.
+Named titles: I keep none here. One cartridge's protection SCB is reproduced in sprites2 test 8 [V]. Worth trying [M]: games that use ComLynx, EEPROM saves, heavy sprite scaling, plus 42Bastian's demos and recent homebrew.
 
 ### 5. BIOS
 
@@ -415,7 +413,7 @@ Open replacement: Holani embeds a 512-byte "Free Lynx Boot Rom", credited to Bj�
 1. Build the CPU first against SingleStepTests with per-cycle bus checking, then Dormann and Clark. One NMOS core serves 6507 and Sally (add HALT/RDY); one CMOS core serves the Lynx with a model switch for the Rockwell bit instructions.
 2. Share TIA between the 2600 and 7800, RIOT likewise, and POKEY between the 5200 and 7800 carts. The Altirra manual and Acid5200 then validate POKEY for both.
 3. For the two systems without self-checking suites (2600, 7800), build a frame-and-audio hash harness early and pin hashes only after comparing images with two reference emulators.
-4. Licence hygiene for bundled blobs: the Altirra 5200 kernel is safe (all-permissive); 7800OpenBIOS is CC0 without KiloParsec; the free Lynx boot ROM is unresolved.
+4. Licence hygiene for bundled blobs: the Altirra 5200 kernel is safe (all-permissive); 7800OpenBIOS is CC0 without its bundled game; the free Lynx boot ROM is unresolved.
 
 ## Not verified
 
@@ -423,7 +421,7 @@ Open replacement: Holani embeds a 512-byte "Free Lynx Boot Rom", credited to Bj�
 - The contents of the Acid800 1.2 archive: which tests Acid5200 includes, its licence, and whether results can be read without the screen.
 - Whether Altirra passes Acid5200, and whether atari800 or ares do.
 - The free Lynx boot ROM's licence and current download location.
-- Any Lynx title list beyond Alpine Games and RoadBlasters; all 2600 and 5200 regression titles.
+- A verified list of Lynx, 2600 and 5200 regression cases.
 - Sally's behaviour for SHA/SHX/SHY/TAS when HALT falls in the instruction.
 - The constants SingleStepTests uses for ANE and LXA.
 - MD5 values marked [M] (7800 PAL BIOS), the 5200 rev A MD5, and the MD5-to-CRC pairings for the NTSC 7800 BIOS and `lynxboot.img`.

@@ -48,7 +48,7 @@ struct A78Cart {
 	// A bare image of unknown board: RAM at $4000 shows the ROM under it until a byte is written
 	bool ramGuess;
 	uint8_t written[0x800];
-	// SOUPER (Rikki & Vikki): its registers
+	// SOUPER: its registers
 	uint8_t souperBank, souperMode;
 	uint32_t chrA, chrB, vBank, dBank;
 };

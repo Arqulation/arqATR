@@ -101,7 +101,7 @@ struct A26Cart {
 	// FE: the access after one to $01FE picks the bank
 	bool feArmed;
 	uint8_t ram[2048];
-	// DPC (Pitfall II): data fetchers, the random number generator and the music clock
+	// DPC: data fetchers, the random number generator and the music clock
 	uint8_t dpcTop[8], dpcBottom[8], dpcFlag[8];
 	uint16_t dpcCounter[8];
 	uint8_t dpcRandom;

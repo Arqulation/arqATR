@@ -49,7 +49,7 @@ const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* n
 	}
 	// A bare 7800 image ends with its cartridge signature: $FFF9's low nibble 3 or 7, its high one where
 	// the ROM starts. No 2600 image in No-Intro's set has that at that size.
-	// An Activision board (Double Dragon, Rampage) has its last bank 8K before the end.
+	// An Activision board has its last bank 8K before the end.
 	if (hasExtension(name, "bin") && size >= 0x4000 && size % 0x1000 == 0) {
 		size_t at = (data[size - 7] & 0x0B) == 3 && data[size - 7] >> 4 >= 4 ? size - 7
 			: size == 0x20000 ? 0x1E000 - 7 : 0;
