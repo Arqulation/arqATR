@@ -36,7 +36,7 @@ write for each cycle, and that call first brings the rest of the machine up to t
 
 | Console | Master clock | CPU cycle | Video |
 |---|---|---|---|
-| 2600 | 3.579545 MHz colour clock | 3 clocks | TIA per colour clock, 228 a line, run behind the CPU until something can see it, in stretches where it can |
+| 2600 | 3.579545 MHz colour clock | 3 clocks | TIA per colour clock, 228 a line, run behind the CPU until something can see it, in stretches where it can; the DPC's music runs behind the TIA |
 | 5200 | 1.789772 MHz machine cycle (2 colour clocks) | 1 cycle, unless ANTIC's DMA takes it (a per-cycle map of each line) | ANTIC and GTIA per colour clock, 114 cycles a line, drawn up to the beam before each GTIA write |
 | 7800 | 7.159090 MHz | 4 clocks (6 for TIA and RIOT) | MARIA: DMA per line stealing its measured cycles, 454 clocks a line |
 | Lynx | 16 MHz | 5 to 6 ticks by access kind, as measured (lynx-tests) | Mikey's timers drive the line and frame; Suzy's sprite engine holds the bus for its measured time |
@@ -54,9 +54,12 @@ heard at their own ticks whenever they are counted. Fast hears a channel that st
 ## The recompiler
 
 Balanced and Fast run a console's code compiled to the host's, a block at a time, with the same
-results as the interpreter, which Exact keeps. Every console uses it; on the 2600, boards that watch
-the whole bus (DPC, DPC+, the Supercharger and the like) stay on the interpreter, and so does a game
-for a while after a frame in which it switched banks often.
+results as the interpreter, which Exact keeps. Every console uses it. On the 2600 it runs every
+cartridge board but DPC+, whose fast fetch turns any `LDA #` into a register read. Board addresses
+that do more than give a byte (hotspots, RAM write ports, the bus a board watches) are left to the
+console, and so is code where the board waits on the next access (the Supercharger's write, FE's
+stack watch). A game goes back to the interpreter for a while after a frame in which it switched
+banks very often or ran mostly there anyway.
 
 - An instruction's ticks come from the interpreter: `trace.c` runs it on a bus that only records,
   so compiled code counts each access as the interpreter makes it, the Lynx's cheaper fetches
@@ -66,6 +69,7 @@ for a while after a frame in which it switched banks often.
   that change whether one is taken (CLI, SEI, PLP, RTI, BRK).
 - A write to bytes that code was compiled from throws that code away. An operand a game keeps
   rewriting is read from memory as its instruction runs.
+- Code from a bank that is switched out is kept, links and all, for when the bank comes back.
 - An access outside the plain RAM, when it is the instruction's last, calls the console's own
   read or write at the tick it happens. Other instructions that reach outside the RAM run on the
   interpreter.
