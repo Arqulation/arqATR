@@ -394,7 +394,7 @@ static void timersNow(struct Lynx* l) {
 }
 
 // Those that have run out
-static void timers(struct Lynx* l) {
+static inline void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
 		for (int i = 0; i < 12; i++) {
 			if (l->timer[i].runsOut <= l->ticks && !lazy(l, i)) {
