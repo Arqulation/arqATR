@@ -624,7 +624,9 @@ static bool invalidate(struct Jit* jit, uint32_t start, uint32_t end, const stru
 	last = (int) ((to - 1) >> 8);
 	for (int page = first < 0 ? 0 : first; page <= last && page < 256; page++) {
 		for (struct Block* b = jit->pages[page]; b; b = b->nextInPage) {
-			markCode(jit, b);
+			if (b->pc < to && b->end > from) {
+				markCode(jit, b);
+			}
 		}
 	}
 	return hit;
