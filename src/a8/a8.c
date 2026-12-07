@@ -15,7 +15,7 @@
 // out priority and records collisions. A scan line is 114 machine cycles, and is drawn whole at the
 // cycle WSYNC releases the CPU, so a display list interrupt's writes land on the line they would.
 
-enum { LINE_CYCLES = 114, WIDTH = A8_WIDTH, HEIGHT = A8_HEIGHT, FIRST_LINE = A8_FIRST_LINE, LEFT_CLOCK = 32 };
+enum { LINE_CYCLES = 114, WIDTH = A8_WIDTH, HEIGHT = A8_HEIGHT, FIRST_LINE = A8_FIRST_LINE, LEFT_CLOCK = 32, DMA_LINES = A8_DMA_LINES };
 
 // --- GTIA
 
@@ -730,9 +730,34 @@ static void dmaMap(struct A8* a, bool firstLine) {
 	if (a->dmaKept && !memcmp(key, a->dmaKey, sizeof(key))) {
 		memcpy(a->dma, a->dmaKeptMap, sizeof(a->dma));
 	} else {
-		memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
-		pfFill(a, 0);
-		dmaCompose(a);
+		// Lines of a few kinds taking turns: their maps are kept too, each made from its key alone
+		struct DmaLine* kept = NULL;
+		for (int i = 0; i < a->dmaLineCount; i++) {
+			if (!memcmp(key, a->dmaLines[i].key, sizeof(key))) {
+				kept = &a->dmaLines[i];
+				break;
+			}
+		}
+		if (kept) {
+			memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
+			memcpy(a->dma, kept->dma, sizeof(a->dma));
+			memcpy(a->pfName, kept->name, sizeof(a->pfName));
+			memcpy(a->pfChar, kept->chr, sizeof(a->pfChar));
+			a->freeStale = true;
+		} else {
+			memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
+			pfFill(a, 0);
+			dmaCompose(a);
+			kept = &a->dmaLines[a->dmaLineNext];
+			a->dmaLineNext = (uint8_t) ((a->dmaLineNext + 1) % DMA_LINES);
+			if (a->dmaLineCount < DMA_LINES) {
+				a->dmaLineCount++;
+			}
+			memcpy(kept->key, key, sizeof(key));
+			memcpy(kept->dma, a->dma, sizeof(a->dma));
+			memcpy(kept->name, a->pfName, sizeof(a->pfName));
+			memcpy(kept->chr, a->pfChar, sizeof(a->pfChar));
+		}
 		memcpy(a->dmaKey, key, sizeof(key));
 		memcpy(a->dmaKeptMap, a->dma, sizeof(a->dma));
 		a->dmaKept = true;
