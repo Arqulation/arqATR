@@ -58,6 +58,8 @@ struct Pokey {
 	uint16_t owedCycles;
 	// Fast (the console sets it): channels nothing hears stand still
 	bool fast;
+	// The cycles after the quiet ones before a timer could raise an interrupt
+	uint16_t irqLater;
 };
 
 static inline void pokeyQuietCycle(struct Pokey* p) {
@@ -82,6 +84,10 @@ void pokeyKey(struct Pokey* p, bool down, uint8_t code);
 void pokeyBreak(struct Pokey* p);
 // A byte arriving on the serial input: SERIN holds it and the input interrupt is raised
 void pokeySerialIn(struct Pokey* p, uint8_t byte);
+// The cycles to come in which POKEY can't change the interrupt line by itself
+static inline int pokeyIrqQuiet(const struct Pokey* p) {
+	return p->quiet + p->irqLater;
+}
 static inline bool pokeyIrq(const struct Pokey* p) {
 	return (uint8_t) ~p->irqst & p->irqen;
 }

@@ -577,12 +577,8 @@ static void pay(struct Pokey* p) {
 	p->owedCycles = 0;
 }
 
-// The cycles to come before a counter runs out or a wait under way ends: those run quiet, the
-// counting owed
-static uint16_t quietCycles(const struct Pokey* p) {
-	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
-		return 0;
-	}
+// The cycles to come before a wait under way ends or a counter of the mask's runs out
+static uint16_t cyclesUntil(const struct Pokey* p, uint8_t mask) {
 	uint32_t quiet = 65535;
 	uint8_t const waits[3] = { p->serTick, p->twoTone, p->resetWait };
 	for (int i = 0; i < 3; i++) {
@@ -590,12 +586,11 @@ static uint16_t quietCycles(const struct Pokey* p) {
 			quiet = waits[i] - 1u < quiet ? waits[i] - 1u : quiet;
 		}
 	}
-	uint8_t const lazyMask = lazyChannels(p);
 	for (int i = 0; i < 4; i++) {
 		if (p->audfWait[i]) {
 			quiet = p->audfWait[i] - 1u < quiet ? p->audfWait[i] - 1u : quiet;
 		}
-		if (lazyMask >> i & 1) {
+		if (!(mask >> i & 1)) {
 			continue;
 		}
 		if (p->borrow[i]) {
@@ -623,6 +618,31 @@ static uint16_t quietCycles(const struct Pokey* p) {
 		quiet = p->serial - 1u < quiet ? p->serial - 1u : quiet;
 	}
 	return (uint16_t) quiet;
+}
+
+// The cycles to come before a counter runs out or a wait under way ends: those run quiet, the
+// counting owed
+static uint16_t quietCycles(const struct Pokey* p) {
+	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
+		return 0;
+	}
+	return cyclesUntil(p, ~lazyChannels(p) & 15);
+}
+
+// The cycles to come before a timer interrupt could be raised; the serial interrupts and two-tone
+// are left to the quiet cycles
+static uint16_t irqCycles(const struct Pokey* p, uint16_t quiet) {
+	if ((p->irqen & 0x18) || (p->skctl & 8) || ((p->skctl & 3) == 0 && p->shutOff < 16)) {
+		return quiet;
+	}
+	uint8_t mask = (p->irqen & 3) | (p->irqen & 4) << 1;
+	if ((mask & 2) && (p->audctl & AUDCTL_JOIN_12)) {
+		mask |= 1;
+	}
+	if ((mask & 8) && (p->audctl & AUDCTL_JOIN_34)) {
+		mask |= 4;
+	}
+	return cyclesUntil(p, mask);
 }
 
 void pokeyFullCycle(struct Pokey* p) {
@@ -770,6 +790,8 @@ void pokeyFullCycle(struct Pokey* p) {
 		p->irqst &= ~0x08;
 	}
 	p->quiet = quietCycles(p);
+	uint16_t const irq = irqCycles(p, p->quiet);
+	p->irqLater = irq > p->quiet ? irq - p->quiet : 0;
 }
 
 uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
@@ -806,6 +828,7 @@ uint8_t pokeyRead(struct Pokey* p, uint16_t address) {
 void pokeyWrite(struct Pokey* p, uint16_t address, uint8_t value) {
 	pay(p);
 	p->quiet = 0;
+	p->irqLater = 0;
 	switch (address & 15) {
 	case 0:
 	case 2:

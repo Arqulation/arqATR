@@ -867,6 +867,10 @@ static void virtualFetch(struct A8* a, int c) {
 	a->pfReady = false;
 }
 
+static inline bool irqLine(const struct A8* a) {
+	return pokeyIrq(&a->pokey) || (a->computer && a8PiaIrq(a));
+}
+
 // One machine cycle passes
 // POKEY's cycle, the sound it makes and the interrupt line
 static inline void pokeyLines(struct A8* a) {
@@ -875,7 +879,7 @@ static inline void pokeyLines(struct A8* a) {
 	if (a->pokey.level != before) {
 		sound(a);
 	}
-	a->cpu.irq = pokeyIrq(&a->pokey) || (a->computer && a8PiaIrq(a));
+	a->cpu.irq = irqLine(a);
 }
 
 // The computers' serial bus and cassette
@@ -889,18 +893,27 @@ static inline void serialTicks(struct A8* a) {
 }
 
 // The next cycle with something of ANTIC's or the line's to do: the phantom player and missile
-// DMA (3-7), VSCROL, the display list interrupt and the NMIs (6-9), GTIA's mode at 16, a playfield
-// fetch past cycle 106, and the line's end
+// DMA (3-7) with GRACTL taking it, VSCROL's row end (6), a display list interrupt or NMI (7-9),
+// GTIA's mode changing at 16, a playfield fetch past cycle 106, and the line's end
 static inline int nextEvent(const struct A8* a) {
 	int c = a->cycle + 1;
 	if (c <= 16) {
-		if (a->phantom && c <= 7) {
+		const struct Antic* n = &a->antic;
+		if (a->phantom && (a->gtia.gractl & 2) && c <= 7) {
 			return c > 3 ? c : 3;
 		}
-		if (c <= 9) {
-			return c > 6 ? c : 6;
+		if (c <= 6 && n->rowStopVscroll) {
+			return 6;
 		}
-		return 16;
+		if (c <= 7 && (a->nmiLine || (n->line >= FIRST_LINE && n->line < 248 && n->rowDli && n->rowLine == n->rowLast))) {
+			return 7;
+		}
+		if (c <= 9 && a->nmiLine) {
+			return c > 8 ? c : 8;
+		}
+		if (((a->gtia.prior & 0xC0) != 0) != a->pseudoE) {
+			return 16;
+		}
 	}
 	for (c = c > 107 ? c : 107; c < LINE_CYCLES; c++) {
 		if (a->pfName[c - 1] | a->pfChar[c - 1]) {
@@ -913,10 +926,10 @@ static inline int nextEvent(const struct A8* a) {
 // The cycles after this one, up to the next event, in which POKEY stays quiet and no serial or
 // tape byte is due: nothing goes on in them but counting, until an I/O access (which may change
 // the interrupt line or what is due) calls them off
-static inline int calmCycles(const struct A8* a) {
+static inline int calmWithin(const struct A8* a, int quiet) {
 	int calm = nextEvent(a) - a->cycle - 1;
-	if (a->pokey.quiet < calm) {
-		calm = a->pokey.quiet;
+	if (quiet < calm) {
+		calm = quiet;
 	}
 	uint64_t const now = a8Now(a);
 	if (a->computer && a->sio.nextByte <= now + (uint64_t) calm) {
@@ -926,6 +939,10 @@ static inline int calmCycles(const struct A8* a) {
 		calm = a->tapeState.next > now ? (int) (a->tapeState.next - now - 1) : 0;
 	}
 	return calm;
+}
+
+static inline int calmCycles(const struct A8* a) {
+	return calmWithin(a, a->pokey.quiet);
 }
 
 static void tickFull(struct A8* a);
@@ -1694,14 +1711,19 @@ static void runOwed(struct A8* a) {
 }
 
 // The cycles the instructions to come can owe before they need running: the CPU's share of the
-// calm cycles
+// cycles before anything it could see happens. POKEY's sound may change in them; runOwed runs
+// those cycles in full. A serial byte's interrupt reaches the CPU a cycle after it arrives.
 static void owedFit(struct A8* a) {
 	a->owedFit = 0;
-	if (a->calm && !a->wsyncAt) {
+	if (a->cpu.irq != irqLine(a)) {
+		return;
+	}
+	int const calm = a->wsyncAt ? 0 : calmWithin(a, pokeyIrqQuiet(&a->pokey));
+	if (calm > 0) {
 		if (a->freeStale) {
 			freeCycles(a);
 		}
-		a->owedFit = a->freeUpTo[a->cycle + a->calm] - a->freeUpTo[a->cycle];
+		a->owedFit = a->freeUpTo[a->cycle + calm] - a->freeUpTo[a->cycle];
 	}
 }
 
@@ -1713,8 +1735,9 @@ static inline uint8_t balancedRead(struct A8* a, uint16_t address) {
 		return a->bus;
 	}
 	runOwed(a);
-	a->owedFit = 0;
-	return busRead(a, address);
+	uint8_t const value = busRead(a, address);
+	owedFit(a);
+	return value;
 }
 
 static inline void balancedWrite(struct A8* a, uint16_t address, uint8_t value) {
@@ -1724,8 +1747,8 @@ static inline void balancedWrite(struct A8* a, uint16_t address, uint8_t value) 
 		return;
 	}
 	runOwed(a);
-	a->owedFit = 0;
 	busWrite(a, address, value);
+	owedFit(a);
 }
 
 #undef M6502_RD
@@ -2293,6 +2316,8 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->xex = xex;
 	a->tape = tape;
 	memcpy(a->disk, disks, sizeof(disks));
+	// Older states have padding there
+	a->pokey.irqLater = 0;
 	pages(a);
 	return true;
 }
