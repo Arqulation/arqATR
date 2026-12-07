@@ -60,9 +60,10 @@ static inline void cycle(struct A26* a) {
 	a->accesses++;
 }
 
-// Before the CPU reaches the DPC's registers, the TIA and the DPC's music are where it is
+// Before the CPU reaches the DPC's music fetchers (5-7) or its level, the TIA and the music are
+// where it is. The other fetchers and the random numbers don't go by time.
 static inline void dpcSync(struct A26* a, uint16_t address) {
-	if (a->cart.scheme == A26_SCHEME_DPC && !(address & 0xF80)) {
+	if (a->cart.scheme == A26_SCHEME_DPC && !(address & 0xF80) && ((address & 7) >= 5 || (address & 0xFFC) == 4)) {
 		tiaCatchUp(a);
 		a26CartSync(a, a->accesses - 1);
 	}
