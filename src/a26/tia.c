@@ -586,6 +586,16 @@ static inline void idle(struct TiaObject* o, int clocks) {
 	o->counter = counter >= TIA_WIDTH ? counter - TIA_WIDTH : counter;
 }
 
+// An object that doesn't start a copy in the stretch only counts through it
+static inline bool idleSpan(struct TiaObject* o, int n, const uint8_t* startIn) {
+	if (o->rendering || startIn[o->counter] < n) {
+		return false;
+	}
+	idle(o, n);
+	o->on = false;
+	return true;
+}
+
 // Each object over a stretch of visible clocks, on its own: idle clocks are skipped up to its next
 // start, and each clock it's on sets its bit in on[]
 static bool playerSpan(struct Tia* t, int i, int n, uint8_t* on) {
@@ -602,6 +612,28 @@ static bool playerSpan(struct Tia* t, int i, int n, uint8_t* on) {
 			}
 			idle(&o, start);
 			k += start;
+		}
+		if (o.divider == 1 && o.dividerChange < 0) {
+			// Normal width with no size change coming: until the next copy starts, the clocks only
+			// shift the pattern out
+			int m = startIn[o.decodes][o.counter], j = 0;
+			m = m < n - k ? m : n - k;
+			for (; j < m && o.rendering; j++) {
+				last = o.render >= (int8_t) o.trip && (pattern >> o.sample & 1);
+				any |= last;
+				on[k + j] |= last ? (uint8_t) (ON_P0 << i) : 0;
+				if (++o.render > 0) {
+					o.sample++;
+				}
+				if (o.sample > 7) {
+					o.rendering = false;
+				}
+			}
+			if (j) {
+				idle(&o, j);
+				k += j;
+				continue;
+			}
 		}
 		last = playerStep(&o, pattern);
 		any |= last;
@@ -625,6 +657,27 @@ static bool missileSpan(struct Tia* t, int i, int n, uint8_t* on) {
 			}
 			idle(&o, start);
 			k += start;
+		}
+		if (!o.moving) {
+			// Not moving: until the next copy starts, the clocks only run out its width
+			int m = startIn[o.decodes][o.counter], j = 0;
+			m = m < n - k ? m : n - k;
+			for (; j < m && o.rendering; j++) {
+				last = o.render >= 0 && enabled;
+				any |= last;
+				on[k + j] |= last ? (uint8_t) (ON_M0 << i) : 0;
+				if (o.render == -1) {
+					o.effectiveWidth = o.width;
+				}
+				if (++o.render >= (int8_t) o.width) {
+					o.rendering = false;
+				}
+			}
+			if (j) {
+				idle(&o, j);
+				k += j;
+				continue;
+			}
 		}
 		last = missileStep(&o, t->hctr + k, enabled, false, true);
 		any |= last;
@@ -688,6 +741,10 @@ static void draw(struct A26* a, int n) {
 		for (; k < n && (x + k) & 3; k++) {
 			on[k] = (uint8_t) ((t->pfOn ? ON_PF : 0) | (x + k >= 80 ? ON_RIGHT : 0));
 		}
+		for (; k + 4 <= n; k += 4) {
+			uint8_t v = (uint8_t) ((columns >> ((x + k) >> 2) & 1) << 5 | (x + k >= 80 ? ON_RIGHT : 0));
+			on[k] = on[k + 1] = on[k + 2] = on[k + 3] = v;
+		}
 		for (; k < n; k++) {
 			on[k] = (uint8_t) ((columns >> ((x + k) >> 2) & 1) << 5 | (x + k >= 80 ? ON_RIGHT : 0));
 		}
@@ -700,11 +757,18 @@ static void draw(struct A26* a, int n) {
 			on[k] = (uint8_t) ((t->pfOn ? ON_PF : 0) | (x + k >= 80 ? ON_RIGHT : 0));
 		}
 	}
-	bool objects = playerSpan(t, 0, n, on);
-	objects |= playerSpan(t, 1, n, on);
-	objects |= missileSpan(t, 0, n, on);
-	objects |= missileSpan(t, 1, n, on);
-	objects |= ballSpan(t, n, on);
+	bool objects = false;
+	for (int i = 0; i < 2; i++) {
+		if (!idleSpan(&t->p[i], n, startIn[t->p[i].decodes])) {
+			objects |= playerSpan(t, i, n, on);
+		}
+		if (!idleSpan(&t->m[i], n, startIn[t->m[i].decodes])) {
+			objects |= missileSpan(t, i, n, on);
+		}
+	}
+	if (!idleSpan(&t->bl, n, startIn[8])) {
+		objects |= ballSpan(t, n, on);
+	}
 	int from = x < 0 ? -x : 0, to = TIA_WIDTH - x < n ? TIA_WIDTH - x : n;
 	uint8_t* line = t->line < A26_MAX_LINES ? a->lines[t->line] : NULL;
 	if (t->vblank) {
