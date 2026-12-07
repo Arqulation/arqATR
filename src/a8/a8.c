@@ -115,20 +115,49 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	// playfield colour
 	bool plain = !(g->prior & 0xC0) && !hires;
 	// A stretch with no object shifting or starting, on a plain line, is its playfield's colours
-	uint32_t pixel[9];
-	if (plain && !pseudo) {
+	uint32_t pixel[9], lit[9], value[16];
+	if (!pseudo) {
 		for (int r = 0; r < 9; r++) {
 			pixel[r] = a->colors[g->color[r]];
 		}
+		if (mode) {
+			for (int v = 0; v < 16; v++) {
+				static const uint8_t regs[16] = { COLPM0, COLPM1, COLPM2, COLPM3, COLPF0, COLPF1, COLPF2, COLPF3, COLBK,
+					COLBK, COLBK, COLBK, COLPF0, COLPF1, COLPF2, COLPF3 };
+				uint8_t bk = g->color[COLBK];
+				value[v] = a->colors[mode == 1 ? (bk & 0xF0) | v
+						: mode == 3 ? (v ? (v << 4 | (bk & 0x0F)) : bk & 0xF0)
+						: g->color[regs[v]]];
+			}
+		} else if (hires) {
+			for (int r = 0; r < 9; r++) {
+				lit[r] = a->colors[(g->color[r] & 0xF0) | (g->color[COLPF1] & 0x0F)];
+			}
+		}
 	}
 	for (int x = from; x < to; x++) {
-		if (plain && !pseudo) {
+		if (!pseudo) {
 			uint64_t shifting;
 			memcpy(&shifting, g->shift, sizeof(shifting));
 			if (!shifting) {
+				// No object here: no collisions, and the playfield's own colours
 				int stop = nextStart(&starts, x, to);
 				if (out) {
-					a8FillClocks(out + (x - LEFT_CLOCK) * 2, pf->reg + x, pixel, stop - x);
+					uint32_t* o = out + (x - LEFT_CLOCK) * 2;
+					if (plain) {
+						a8FillClocks(o, pf->reg + x, pixel, stop - x);
+					} else if (mode) {
+						const uint8_t* v = pf->value + x - (mode == 2);
+						for (int i = 0; i < stop - x; i++) {
+							o[2 * i] = o[2 * i + 1] = value[v[i]];
+						}
+					} else {
+						for (int i = 0; i < stop - x; i++) {
+							uint8_t r = pf->reg[x + i], h = pf->hires[x + i];
+							o[2 * i] = h & 2 ? lit[r] : pixel[r];
+							o[2 * i + 1] = h & 1 ? lit[r] : pixel[r];
+						}
+					}
 				}
 				if (stop >= to) {
 					break;
