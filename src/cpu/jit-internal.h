@@ -113,6 +113,12 @@ struct Inst {
 	bool mayIo, io;
 	// Its operand is read from memory as it runs, as the game keeps rewriting it
 	bool var;
+	// Its data is at a fixed address in a chunk that may be mapped elsewhere: found as it runs
+	bool banked;
+	// The most ticks it can take (a branch taken, an index carried, a slow I/O access)
+	int maxCost;
+	// The bus's value before an I/O read: the operand's last byte
+	uint8_t busBefore;
 };
 
 struct Block;
@@ -140,6 +146,18 @@ struct Block {
 	struct Block* nextInPage;
 	// Bytes in it compiled code doesn't depend on (operands read as it runs), by offset
 	uint8_t loose[(MAX_BLOCK_INSTS * 3 + 7) / 8];
+	// The map of its first and last chunk when it was compiled; put aside (not in pages) while one
+	// of them shows something else
+	uintptr_t mapFirst, mapLast;
+	bool rom, parked;
+};
+
+enum { LAST_NONE = 0x10000 };
+
+enum {
+	CHUNK_CODE = 1,
+	// Mapped elsewhere since compiling began: data there is found as compiled code runs
+	CHUNK_BANKED = 2,
 };
 
 enum ExitReason {
@@ -167,11 +185,23 @@ struct Jit {
 	struct Link* exitLink;
 	// Set by a helper when compiled code must stop at the end of the instruction
 	uint8_t leave;
+	// With an open bus (JitConsole.bus): the last instruction compiled code ran whose bus value the
+	// console hasn't been given, or LAST_NONE
+	uint32_t lastPc;
 	// N and Z in the backends' form (see jit-compile.h) to and from P's bits
 	uint8_t pOfNz[512];
 	uint16_t nzOfP[256];
+	// By chunk, what is added to an address to give the host's address of the byte (0: the console's
+	// read or write)
+	uintptr_t rmap[JIT_CHUNKS], wmap[JIT_CHUNKS];
 
 	struct JitConsole io;
+	// The console maps its memory by chunk (jitMapChunk) rather than giving a RAM top
+	bool mapped, compiledEver;
+	// From zpLow and stackLow up, the zero page and the stack are plain memory in one piece: host
+	// address zpHost + address, stackHost + address
+	uint32_t zpLow, stackLow;
+	uintptr_t zpHost, stackHost;
 	uint8_t* code;
 	uint8_t* codeStart;
 	uint8_t* codeEnd;
@@ -182,6 +212,9 @@ struct Jit {
 	// Blocks thrown away, kept until the code memory is emptied
 	struct Block* dead;
 	int midSteps;
+	// Blocks parked by page, and the chunks' flags
+	struct Block* parkedPages[256];
+	uint8_t chunkFlags[JIT_CHUNKS];
 	uint64_t compiles, flushes, invalidations, steps, enters;
 };
 
@@ -200,6 +233,7 @@ bool jitHelperWrite(struct Jit* jit, uint32_t packed, struct Block* block);
 // An instruction's last access, at or above ramTop: before is its ticks up to there, t the backend's
 // ticks past the deadline. They leave the deadline at the instruction's start, so that the console
 // is looked at when it ends.
+// The read's address has the bus's value before it in bits 16-23.
 uint32_t jitHelperIoRead(struct Jit* jit, uint32_t address, uint32_t before, int64_t t);
 void jitHelperIoWrite(struct Jit* jit, uint32_t packed, uint32_t before, int64_t t);
 

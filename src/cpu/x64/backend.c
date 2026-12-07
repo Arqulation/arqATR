@@ -8,7 +8,8 @@
 #include <stdlib.h>
 
 // Register use in generated code:
-//   rbx  struct Jit       r12  the RAM      r13  the code map (nonzero where code was compiled from)
+//   rbx  struct Jit       r12  the RAM (the zero page's memory, when the console maps its memory)
+//   r13  the code map (nonzero where code was compiled from)
 //   r14  ticks - deadline: negative until the console has something due
 //   r8 r9 r10 r11  A X Y S       rsi  N and Z (jit-compile.h)      r15  C (0 or 1)
 //   rdi  V (0 or 1)              rbp  P's other bits (I, D, B, U)
@@ -233,7 +234,8 @@ bool backendInit(struct Jit* jit) {
 	xPop(&e, RAX);
 	xRet(&e);
 
-	// An instruction's last access, outside the RAM: the address in ecx, its ticks before it in
+	// An instruction's last access, outside the RAM: the address in ecx (a read's with the bus's
+	// value before it in bits 16-23), its ticks before it in
 	// eax; the byte read comes back in eax, the byte to write is in edx. They keep the guest's
 	// registers, and leave the ticks so that the console is looked at after the instruction.
 	for (int write = 0; write < 2; write++) {
@@ -245,11 +247,13 @@ bool backendInit(struct Jit* jit) {
 		xPush(&e, R10);
 		xPush(&e, R11);
 		xAluI(&e, X_SUB, 8, R(RSP), 8);
-		xMovzx(&e, RSI, 2, R(RCX));
 		if (write) {
+			xMovzx(&e, RSI, 2, R(RCX));
 			xMovzx(&e, RDX, 1, R(RDX));
 			xShiftI(&e, X_SHL, 4, R(RDX), 16);
 			xAluRR(&e, X_OR, 4, R(RSI), RDX);
+		} else {
+			xMovRR(&e, 4, RSI, RCX);
 		}
 		xMovRR(&e, 4, RDX, RAX);
 		xMovRR(&e, 8, RCX, R_T);
@@ -289,6 +293,10 @@ int backendEnter(struct Jit* jit, void* entry) {
 
 enum ColdKind {
 	COLD_STEP,
+	// On the interpreter, then on from where it went
+	COLD_STEP_JUMP,
+	// (zp),Y carried into the next page: its dummy read, a page short, must be quiet (jit.c)
+	COLD_DUMMY,
 	COLD_DUE,
 	COLD_WRITE,
 	COLD_TAKEN,
@@ -302,6 +310,8 @@ struct Cold {
 	uint8_t* from;
 	uint8_t* back;
 	int nz;
+	// The instruction's end
+	uint8_t* end;
 	uint32_t packed;
 	int value;
 	const struct Inst* in;
@@ -313,8 +323,10 @@ struct Compiler {
 	struct Emitter e;
 	// Where N and Z come from: a register holding a byte, or rsi in jit-compile.h's form
 	int nz;
-	struct Cold cold[MAX_BLOCK_INSTS * 4];
+	struct Cold cold[MAX_BLOCK_INSTS * 6];
 	int coldCount;
+	// The instruction can't reach the deadline (it was checked before it ran)
+	bool noCheck;
 };
 
 static struct Cold* addCold(struct Compiler* c, int kind, uint8_t* from) {
@@ -354,25 +366,83 @@ static void spend(struct Compiler* c, int ticks, uint32_t next) {
 	if (ticks) {
 		xAluI(e, X_ADD, 8, R(R_T), ticks);
 	}
+	if (c->noCheck) {
+		return;
+	}
 	struct Cold* k = addCold(c, COLD_DUE, xJcc(e, CC_NS, NULL));
 	k->packed = next;
 	k->back = e->p;
 }
 
 // The whole instruction on the interpreter instead, from cold code
-static void coldStep(struct Compiler* c, const struct Inst* in, bool openIn, uint8_t* from) {
-	struct Cold* k = addCold(c, COLD_STEP, from);
-	k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) in->openOut << 17;
+static bool jumps(const struct Inst* in) {
+	return in->kind == K_BRANCH || in->kind == K_JMP || in->kind == K_JSR || in->kind == K_RTS;
+}
+
+// Runs in on the interpreter from here, then on after it or from where it went
+static struct Cold* coldStep(struct Compiler* c, const struct Inst* in, bool openIn, uint8_t* from) {
+	struct Cold* k = addCold(c, jumps(in) ? COLD_STEP_JUMP : COLD_STEP, from);
+	k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) (!jumps(in) && in->openOut) << 17;
 	k->in = in;
+	return k;
+}
+
+// Memory at a fixed address that map (rmap or wmap's entry for it) makes plain: through r12 when it
+// is near, else through scratch
+static struct Opnd hostAt(struct Compiler* c, uintptr_t map, uint16_t address, int scratch) {
+	struct Jit* jit = c->jit;
+	if (!jit->mapped) {
+		return M(R_RAM, address);
+	}
+	intptr_t d = (intptr_t) (map - jit->zpHost);
+	if (d >= INT32_MIN && d <= INT32_MAX - 0x10000) {
+		return M(R_RAM, (int32_t) d + address);
+	}
+	xMovI64(&c->e, scratch, (uint64_t) (map + address));
+	return M(scratch, 0);
+}
+
+// The same with the address in ecx
+static struct Opnd hostAtRcx(struct Compiler* c, uintptr_t map, int scratch) {
+	struct Jit* jit = c->jit;
+	if (!jit->mapped) {
+		return MI(R_RAM, RCX, 1, 0);
+	}
+	intptr_t d = (intptr_t) (map - jit->zpHost);
+	if (d >= INT32_MIN && d <= INT32_MAX - 0x10000) {
+		return MI(R_RAM, RCX, 1, (int32_t) d);
+	}
+	xMovI64(&c->e, scratch, (uint64_t) map);
+	return MI(scratch, RCX, 1, 0);
+}
+
+static uintptr_t mapOf(const struct Jit* jit, uint16_t address, bool write) {
+	return (write ? jit->wmap : jit->rmap)[address >> JIT_CHUNK_SHIFT];
 }
 
 // A rewritten operand, read as the instruction runs
 static void varOperand(struct Compiler* c, const struct Inst* in, int reg, int size) {
-	xMovzx(&c->e, reg, size, M(R_RAM, (uint16_t) (in->pc + 1)));
+	uint16_t at = (uint16_t) (in->pc + 1);
+	xMovzx(&c->e, reg, size, hostAt(c, mapOf(c->jit, at, false), at, reg));
+}
+
+// A zero page address in eax that must be in its plain part, a pointer's two bytes when pair
+static void zpCheck(struct Compiler* c, const struct Inst* in, bool openIn, bool pair) {
+	struct Emitter* e = &c->e;
+	uint32_t low = c->jit->zpLow;
+	if (!low) {
+		return;
+	}
+	xAluI(e, X_CMP, 4, R(RAX), (int32_t) low);
+	coldStep(c, in, openIn, xJcc(e, CC_B, NULL));
+	if (pair) {
+		xAluI(e, X_CMP, 4, R(RAX), 0xFF);
+		coldStep(c, in, openIn, xJcc(e, CC_E, NULL));
+	}
 }
 
 // The effective address into ecx, from an operand read as it runs
-static void varAddress(struct Compiler* c, const struct Inst* in) {
+static void varAddress(struct Compiler* c, const struct Inst* in, bool openIn) {
 	struct Emitter* e = &c->e;
 	switch (in->mode) {
 	case M_ZP:
@@ -399,6 +469,7 @@ static void varAddress(struct Compiler* c, const struct Inst* in) {
 		varOperand(c, in, RAX, 1);
 		break;
 	}
+	zpCheck(c, in, openIn, true);
 	xMovzx(e, RCX, 1, MI(R_RAM, RAX, 1, 0));
 	xAluI(e, X_ADD, 1, R(RAX), 1);
 	xMovzx(e, RAX, 1, MI(R_RAM, RAX, 1, 0));
@@ -410,33 +481,62 @@ static void varAddress(struct Compiler* c, const struct Inst* in) {
 	}
 }
 
-// The effective address into ecx; a value there may be an I/O register's, which sends the whole
-// instruction to the interpreter.
-static void address(struct Compiler* c, const struct Inst* in, bool openIn, struct Cold** step) {
+// A carry into the next page costs more (rdx: the address before the index)
+static void crossCost(struct Compiler* c, const struct Inst* in) {
 	struct Emitter* e = &c->e;
-	*step = NULL;
+	if (!in->crossCost) {
+		return;
+	}
+	if (in->mode == M_IZY || in->var) {
+		xAluRR(e, X_XOR, 4, R(RDX), RCX);
+		xTestI(e, 4, R(RDX), 0xFF00);
+		xLea(e, 8, RDX, M(R_T, in->crossCost));
+		xCmov(e, CC_NE, 8, R_T, R(RDX));
+	} else {
+		xAluI(e, X_CMP, 4, R(in->mode == M_ABX ? R9 : R10), 0xFF - (in->operand & 0xFF));
+		xLea(e, 8, RDX, M(R_T, in->crossCost));
+		xCmov(e, CC_A, 8, R_T, R(RDX));
+	}
+}
+
+// The effective address into ecx, and where its byte is. An address outside plain memory sends
+// the instruction to the console's read or write (io, which the caller points back to after the
+// access) or else to the interpreter. A map looked up as it runs goes into base.
+static struct Opnd address(struct Compiler* c, const struct Inst* in, bool openIn, bool write, int base, struct Cold** io) {
+	struct Emitter* e = &c->e;
+	struct Jit* jit = c->jit;
+	*io = NULL;
+	bool zp = false;
+	struct Opnd at = MI(R_RAM, RCX, 1, 0);
+	bool dummy = false;
 	if (in->var) {
-		varAddress(c, in);
-		if (in->mode < M_ABS) {
-			return;
-		}
+		varAddress(c, in, openIn);
+		zp = in->mode < M_ABS;
 	} else switch (in->mode) {
 	case M_ZP:
 	case M_ABS:
 		xMovI(e, RCX, in->operand);
-		return;
+		if (!in->mayIo) {
+			return hostAtRcx(c, mapOf(jit, in->operand, write), base);
+		}
+		break;
 	case M_ZPX:
 	case M_ZPY:
 		xMovRR(e, 4, RCX, in->mode == M_ZPX ? R9 : R10);
 		xAluI(e, X_ADD, 1, R(RCX), (int8_t) in->operand);
-		return;
+		zp = true;
+		break;
 	case M_ABX:
 	case M_ABY:
 		xLea(e, 4, RCX, M(in->mode == M_ABX ? R9 : R10, in->operand));
+		if (!in->mayIo) {
+			at = hostAtRcx(c, mapOf(jit, in->operand, write), base);
+		}
 		break;
 	case M_IZX:
 		xMovRR(e, 4, RAX, R9);
 		xAluI(e, X_ADD, 1, R(RAX), (int8_t) in->operand);
+		zpCheck(c, in, openIn, true);
 		xMovzx(e, RCX, 1, MI(R_RAM, RAX, 1, 0));
 		xAluI(e, X_ADD, 1, R(RAX), 1);
 		xMovzx(e, RAX, 1, MI(R_RAM, RAX, 1, 0));
@@ -456,29 +556,62 @@ static void address(struct Compiler* c, const struct Inst* in, bool openIn, stru
 		if (in->mode == M_IZY) {
 			xMovRR(e, 4, RDX, RCX);
 			xAluRR(e, X_ADD, 4, R(RCX), R10);
+			dummy = jit->mapped && (in->crossCost || write);
 		}
 		break;
 	default:
-		return;
+		return MI(R_RAM, RCX, 1, 0);
 	}
-	if (in->mayIo && !in->io) {
-		xAluI(e, X_CMP, 4, R(RCX), (int32_t) c->jit->io.ramTop);
-		coldStep(c, in, openIn, xJcc(e, CC_AE, NULL));
-		*step = &c->cold[c->coldCount - 1];
+	if (dummy) {
+		xMovRR(e, 4, RAX, RCX);
+		xAluRR(e, X_XOR, 4, R(RAX), RDX);
+		xTestI(e, 4, R(RAX), 0xFF00);
+		struct Cold* k = addCold(c, COLD_DUMMY, xJcc(e, CC_NE, NULL));
+		k->in = in;
+		k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) in->openOut << 17;
+		k->back = e->p;
 	}
-	// A carry into the next page costs more
-	if (in->crossCost) {
-		if (in->mode == M_IZY || in->var) {
-			xAluRR(e, X_XOR, 4, R(RDX), RCX);
-			xTestI(e, 4, R(RDX), 0xFF00);
-			xLea(e, 8, RDX, M(R_T, in->crossCost));
-			xCmov(e, CC_NE, 8, R_T, R(RDX));
+	// The console's read or write counts the carry; the interpreter, its own
+	if (in->io) {
+		crossCost(c, in);
+	}
+	if (in->mayIo) {
+		// Where it isn't plain memory
+		uint8_t* away;
+		if (zp) {
+			if (!jit->zpLow) {
+				return at;
+			}
+			xAluI(e, X_CMP, 4, R(RCX), (int32_t) jit->zpLow);
+			away = xJcc(e, CC_B, NULL);
+		} else if (!jit->mapped) {
+			xAluI(e, X_CMP, 4, R(RCX), (int32_t) jit->io.ramTop);
+			away = xJcc(e, CC_AE, NULL);
 		} else {
-			xAluI(e, X_CMP, 4, R(in->mode == M_ABX ? R9 : R10), 0xFF - (in->operand & 0xFF));
-			xLea(e, 8, RDX, M(R_T, in->crossCost));
-			xCmov(e, CC_A, 8, R_T, R(RDX));
+			int32_t table = (int32_t) (write ? offsetof(struct Jit, wmap) : offsetof(struct Jit, rmap));
+			if (in->banked) {
+				xLoad(e, 8, base, M(R_JIT, table + (int32_t) ((in->operand >> JIT_CHUNK_SHIFT) * sizeof(uintptr_t))));
+			} else {
+				xMovzx(e, RCX, 2, R(RCX));
+				xMovRR(e, 4, base, RCX);
+				xShiftI(e, X_SHR, 4, R(base), JIT_CHUNK_SHIFT);
+				xLoad(e, 8, base, MI(R_JIT, base, 8, table));
+			}
+			xTest(e, 8, R(base), base);
+			away = xJcc(e, CC_E, NULL);
+			at = MI(base, RCX, 1, 0);
+		}
+		if (in->io) {
+			*io = addCold(c, write ? COLD_IO_WRITE : COLD_IO_READ, away);
+			(*io)->in = in;
+		} else {
+			coldStep(c, in, openIn, away);
 		}
 	}
+	if (!in->io) {
+		crossCost(c, in);
+	}
+	return at;
 }
 
 // The console's read or write for the address in ecx
@@ -487,20 +620,13 @@ static void ioCall(struct Compiler* c, const struct Inst* in, const uint8_t* to)
 	xCall(&c->e, to);
 }
 
-// Sends an address in ecx that is outside the RAM to the console's read or write
-static struct Cold* ioCheck(struct Compiler* c, const struct Inst* in, int kind) {
-	if (!in->mayIo || !in->io) {
-		return NULL;
-	}
-	xAluI(&c->e, X_CMP, 4, R(RCX), (int32_t) c->jit->io.ramTop);
-	struct Cold* k = addCold(c, kind, xJcc(&c->e, CC_AE, NULL));
-	k->in = in;
-	return k;
+// An I/O register at a fixed address
+static bool fixedIo(const struct Inst* in) {
+	return !in->var && !in->banked && (in->mode == M_ABS || in->mode == M_ZP) && in->mayIo;
 }
 
 // The operand byte into eax, or a constant
 static bool operand(struct Compiler* c, const struct Inst* in, bool openIn, uint8_t* imm) {
-	struct Cold* step;
 	if (in->mode == M_IMM && in->var) {
 		varOperand(c, in, RAX, 1);
 		return false;
@@ -509,16 +635,15 @@ static bool operand(struct Compiler* c, const struct Inst* in, bool openIn, uint
 		*imm = (uint8_t) in->operand;
 		return true;
 	}
-	if (!in->var && in->mode == M_ABS && in->mayIo) {
-		// Always an I/O register
-		xMovI(&c->e, RCX, in->operand);
+	if (fixedIo(in)) {
+		xMovI(&c->e, RCX, in->operand | (uint32_t) in->busBefore << 16);
 		ioCall(c, in, routine.ioRead);
-	} else if (!in->var && (in->mode == M_ZP || in->mode == M_ABS)) {
-		xMovzx(&c->e, RAX, 1, M(R_RAM, in->operand));
+	} else if (!in->var && !in->mayIo && (in->mode == M_ZP || in->mode == M_ABS)) {
+		xMovzx(&c->e, RAX, 1, hostAt(c, mapOf(c->jit, in->operand, false), in->operand, RAX));
 	} else {
-		address(c, in, openIn, &step);
-		struct Cold* io = ioCheck(c, in, COLD_IO_READ);
-		xMovzx(&c->e, RAX, 1, MI(R_RAM, RCX, 1, 0));
+		struct Cold* io;
+		struct Opnd at = address(c, in, openIn, false, RAX, &io);
+		xMovzx(&c->e, RAX, 1, at);
 		if (io) {
 			io->back = c->e.p;
 		}
@@ -528,26 +653,46 @@ static bool operand(struct Compiler* c, const struct Inst* in, bool openIn, uint
 
 // A byte (register value) to the address in ecx; a write where code was compiled from goes to the
 // helper.
-static void store(struct Compiler* c, int value) {
+static void store(struct Compiler* c, int value, struct Opnd at) {
 	struct Emitter* e = &c->e;
 	xAluI(e, X_CMP, 1, MI(R_MAP, RCX, 1, 0), 0);
 	struct Cold* k = addCold(c, COLD_WRITE, xJcc(e, CC_NE, NULL));
 	k->value = value;
-	xStore(e, 1, MI(R_RAM, RCX, 1, 0), value);
+	xStore(e, 1, at, value);
 	k->back = e->p;
+}
+
+// The stack page's byte at 0x100 + the register: through r12, as the stack is near the zero page
+static struct Opnd stackAt(struct Compiler* c, int reg) {
+	return MI(R_RAM, reg, 1, 0x100 + (int32_t) (intptr_t) (c->jit->stackHost - c->jit->zpHost));
+}
+
+// The stack pointer must be in [low, high] for the instruction's pushes and pulls to stay in the
+// stack page's plain part
+static void stackCheck(struct Compiler* c, const struct Inst* in, bool openIn, int low, int high) {
+	struct Emitter* e = &c->e;
+	if (!c->jit->stackLow) {
+		return;
+	}
+	if (low < 0) {
+		low = 0;
+	}
+	xLea(e, 4, RAX, M(R11, -low));
+	xAluI(e, X_CMP, 4, R(RAX), high - low);
+	coldStep(c, in, openIn, xJcc(e, CC_A, NULL));
 }
 
 static void push(struct Compiler* c, int value) {
 	struct Emitter* e = &c->e;
 	xLea(e, 4, RCX, M(R11, 0x100));
-	store(c, value);
+	store(c, value, stackAt(c, R11));
 	xAluI(e, X_SUB, 1, R(R11), 1);
 }
 
 static void pull(struct Compiler* c, int dst) {
 	struct Emitter* e = &c->e;
 	xAluI(e, X_ADD, 1, R(R11), 1);
-	xMovzx(e, dst, 1, MI(R_RAM, R11, 1, 0x100));
+	xMovzx(e, dst, 1, stackAt(c, R11));
 }
 
 // ALU op on A with the operand
@@ -610,12 +755,31 @@ static void jumpTo(struct Compiler* c, const struct Inst* in) {
 	xJmp(e, routine.dispatch);
 }
 
+// With an open bus: in is done as far as the interpreter is concerned (nothing of it can run there
+// from here), for jitHelperStep or the exit to find the bus's value from
+static void lastPc(struct Compiler* c, const struct Inst* in) {
+	if (c->jit->io.bus && in->kind != K_STEP && in->kind != K_STEP_JUMP) {
+		xStoreI(&c->e, 4, JIT(lastPc), in->pc);
+	}
+}
+
 static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int* d) {
 	struct Emitter* e = &c->e;
 	uint32_t next = (uint32_t) (uint16_t) (in->pc + in->len) | (uint32_t) in->openOut << 16;
 	uint8_t imm = 0;
 	bool isImm;
-	struct Cold* step;
+	struct Cold* io;
+	struct Opnd at;
+	c->noCheck = false;
+	if (c->jit->io.stepAtDeadline && in->kind != K_STEP && in->kind != K_STEP_JUMP) {
+		// Run to the deadline on the interpreter, which looks at the console between its accesses
+		xAluI(e, X_CMP, 8, R(R_T), -in->maxCost);
+		coldStep(c, in, openIn, xJcc(e, CC_GE, NULL));
+		c->noCheck = !in->io;
+	}
+	if (in->kind == K_BRANCH || in->kind == K_JMP) {
+		lastPc(c, in);
+	}
 	switch (in->kind) {
 	case K_STEP:
 	case K_STEP_JUMP:
@@ -642,8 +806,7 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		break;
 	case K_STORE: {
 		int value = in->reg == R_ZERO ? RDX : guestReg[in->reg];
-		if (!in->var && in->mode == M_ABS && in->mayIo) {
-			// Always an I/O register
+		if (fixedIo(in)) {
 			xMovI(e, RCX, in->operand);
 			if (in->reg == R_ZERO) {
 				xMovI(e, RDX, 0);
@@ -653,14 +816,13 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 			ioCall(c, in, routine.ioWrite);
 			break;
 		}
-		address(c, in, openIn, &step);
+		at = address(c, in, openIn, true, RAX, &io);
 		if (in->reg == R_ZERO) {
 			xMovI(e, RDX, 0);
 		}
-		struct Cold* io = ioCheck(c, in, COLD_IO_WRITE);
-		store(c, value);
+		store(c, value, at);
 		if (io) {
-			io->value = value;
+			io->value = in->reg == R_ZERO ? -1 : value;
 			io->back = e->p;
 		}
 		break;
@@ -730,8 +892,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 			c->nz = reg;
 			break;
 		}
-		address(c, in, openIn, &step);
-		xMovzx(e, RAX, 1, MI(R_RAM, RCX, 1, 0));
+		at = address(c, in, openIn, true, RDX, &io);
+		xMovzx(e, RAX, 1, at);
 		if (in->kind == K_INC || in->kind == K_DEC) {
 			xAluI(e, in->kind == K_INC ? X_ADD : X_SUB, 1, R(RAX), 1);
 		} else {
@@ -739,7 +901,7 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		}
 		xMovzx(e, R_NZ, 1, R(RAX));
 		c->nz = R_NZ;
-		store(c, RAX);
+		store(c, RAX, at);
 		break;
 	case K_TRANSFER:
 		xMovRR(e, 4, guestReg[in->dst], guestReg[in->reg]);
@@ -765,13 +927,16 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		*d = 1;
 		break;
 	case K_PUSH:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFF);
 		push(c, guestReg[in->reg]);
 		break;
 	case K_PHP:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFF);
 		materializeP(c);
 		push(c, RDX);
 		break;
 	case K_PULL:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFE);
 		pull(c, guestReg[in->reg]);
 		c->nz = guestReg[in->reg];
 		break;
@@ -819,6 +984,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		linkExit(c, in->operand, in->openOut, c->nz);
 		return;
 	case K_JSR: {
+		stackCheck(c, in, openIn, (int) c->jit->stackLow + 1, 0xFF);
+		lastPc(c, in);
 		uint16_t back = (uint16_t) (in->pc + 2);
 		xMovI(e, RAX, back >> 8);
 		push(c, RAX);
@@ -834,6 +1001,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		return;
 	}
 	case K_RTS: {
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFD);
+		lastPc(c, in);
 		pull(c, RCX);
 		pull(c, RAX);
 		xShiftI(e, X_SHL, 4, R(RAX), 8);
@@ -856,6 +1025,28 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		xMovI(e, RCX, k->packed);
 		xCall(e, routine.step);
 		xJmp(e, k->back);
+		break;
+	case COLD_DUMMY: {
+		xLea(e, 4, RAX, M(RCX, -0x100));
+		xMovzx(e, RAX, 2, R(RAX));
+		xShiftI(e, X_SHR, 4, R(RAX), JIT_CHUNK_SHIFT);
+		xAluI(e, X_CMP, 8, MI(R_JIT, RAX, 8, (int32_t) offsetof(struct Jit, rmap)), 0);
+		xJcc(e, CC_NE, k->back);
+		xTestI(e, 1, MI(R_JIT, RAX, 1, (int32_t) offsetof(struct Jit, chunkFlags)), CHUNK_BANKED);
+		xJcc(e, CC_NE, k->back);
+		nzToRsi(e, k->nz);
+		xMovI(e, RCX, k->packed);
+		xCall(e, routine.step);
+		xJmp(e, k->end);
+		break;
+	}
+	case COLD_STEP_JUMP:
+		nzToRsi(e, k->nz);
+		xMovI(e, RCX, k->packed);
+		xCall(e, routine.step);
+		xLoad(e, 8, RAX, JIT(cpu));
+		xMovzx(e, RCX, 2, CPU(pc));
+		xJmp(e, routine.dispatch);
 		break;
 	case COLD_DUE:
 		nzToRsi(e, k->nz);
@@ -882,11 +1073,16 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		xJmp(e, k->back);
 		break;
 	case COLD_IO_READ:
+		if (c->jit->io.bus) {
+			xMovI(e, RCX, k->in->operand | (uint32_t) k->in->busBefore << 16);
+		}
 		ioCall(c, k->in, routine.ioRead);
 		xJmp(e, k->back);
 		break;
 	case COLD_IO_WRITE:
-		if (k->value != RDX) {
+		if (k->value < 0) {
+			xMovI(e, RDX, 0);
+		} else if (k->value != RDX) {
 			xMovRR(e, 4, RDX, k->value);
 		}
 		ioCall(c, k->in, routine.ioWrite);
@@ -895,6 +1091,10 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 	case COLD_TAKEN: {
 		const struct Inst* in = k->in;
 		xAluI(e, X_ADD, 8, R(R_T), in->takenCost);
+		if (c->jit->io.stepAtDeadline) {
+			linkExit(c, in->operand, in->takenOpenOut, k->nz);
+			break;
+		}
 		uint8_t* due = xJcc(e, CC_NS, NULL);
 		uint8_t* resume = e->p;
 		linkExit(c, in->operand, in->takenOpenOut, k->nz);
@@ -923,9 +1123,13 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	for (int i = 0; i < count; i++) {
 		const struct Inst* in = &insts[i];
 		int first = c->coldCount;
+		if (i && insts[i - 1].kind != K_BRANCH) {
+			lastPc(c, &insts[i - 1]);
+		}
 		emitInst(c, in, open, &d);
 		// A whole instruction on the interpreter comes back after its look at the console
 		for (int k = first; k < c->coldCount; k++) {
+			c->cold[k].end = c->e.p;
 			if (c->cold[k].kind == COLD_STEP) {
 				c->cold[k].back = c->e.p;
 			}
@@ -934,6 +1138,9 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	}
 	const struct Inst* last = &insts[count - 1];
 	if (jitFallsThrough(last)) {
+		if (last->kind != K_BRANCH) {
+			lastPc(c, last);
+		}
 		linkExit(c, (uint16_t) (last->pc + last->len), last->openOut, c->nz);
 	}
 	for (int k = 0; k < c->coldCount; k++) {

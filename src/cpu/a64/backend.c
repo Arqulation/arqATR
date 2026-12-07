@@ -8,11 +8,13 @@
 #include <stdlib.h>
 
 // Register use in generated code:
-//   x19  struct Jit       x20  the RAM      x21  the code map (nonzero where code was compiled from)
+//   x19  struct Jit       x20  the RAM (the zero page's memory, when the console maps its memory)
+//   x21  the code map (nonzero where code was compiled from)
 //   x22  ticks - deadline: negative until the console has something due
 //   w23 w24 w25 w26  A X Y S       w27  N and Z (jit-compile.h)
 //   w28  P's other bits, where P has them: C, V, I, D, B and U
-//   w0-w4 x16  scratch: an address is in w1, a byte read or worked out in w0. The shared routines
+//   w0-w4 x16  scratch: an address is in w1, a byte read or worked out in w0, where the address's
+//   memory is from in x4 when it isn't x20's. The shared routines
 //   are called with bl (x30 is free in compiled code) and take a pc and whether the fetch saving is
 //   counted (bit 16) in w1.
 
@@ -210,7 +212,8 @@ bool backendInit(struct Jit* jit) {
 	aPop(&e, 29, 30, 16);
 	aRet(&e);
 
-	// An instruction's last access, outside the RAM: the address in w1, its ticks before it in w0;
+	// An instruction's last access, outside the RAM: the address in w1 (a read's with the bus's value
+	// before it in bits 16-23), its ticks before it in w0;
 	// the byte read comes back in w0, the byte to write is in w2. They leave the ticks so that the
 	// console is looked at after the instruction.
 	routine.ioRead = e.p;
@@ -252,6 +255,10 @@ int backendEnter(struct Jit* jit, void* entry) {
 
 enum ColdKind {
 	COLD_STEP,
+	// On the interpreter, then on from where it went
+	COLD_STEP_JUMP,
+	// (zp),Y carried into the next page: its dummy read, a page short, must be quiet (jit.c)
+	COLD_DUMMY,
 	COLD_DUE,
 	COLD_WRITE,
 	COLD_TAKEN,
@@ -265,6 +272,8 @@ struct Cold {
 	uint8_t* from;
 	uint8_t* back;
 	int nz;
+	// The instruction's end
+	uint8_t* end;
 	uint32_t packed;
 	int value;
 	const struct Inst* in;
@@ -276,8 +285,10 @@ struct Compiler {
 	struct Emitter e;
 	// Where N and Z come from: a register holding a byte, or w27 in jit-compile.h's form
 	int nz;
-	struct Cold cold[MAX_BLOCK_INSTS * 4];
+	struct Cold cold[MAX_BLOCK_INSTS * 6];
 	int coldCount;
+	// The instruction can't reach the deadline (it was checked before it ran)
+	bool noCheck;
 };
 
 static struct Cold* addCold(struct Compiler* c, int kind, uint8_t* from) {
@@ -354,22 +365,85 @@ static void linkExit(struct Compiler* c, uint16_t target, bool open, int nz) {
 // The ticks an instruction took, and a look at the console when they reach its deadline
 static void spend(struct Compiler* c, int ticks, uint32_t next) {
 	struct Emitter* e = &c->e;
+	if (c->noCheck) {
+		if (ticks) {
+			aDpImm(e, A_ADD_IMM | W64, X_T, X_T, (unsigned) ticks);
+		}
+		return;
+	}
 	aDpImm(e, A_ADDS_IMM | W64, X_T, X_T, (unsigned) ticks);
 	struct Cold* k = addCold(c, COLD_DUE, aBcond(e, C_PL, NULL));
 	k->packed = next;
 	k->back = e->p;
 }
 
-// The whole instruction on the interpreter instead, from cold code
-static void coldStep(struct Compiler* c, const struct Inst* in, bool openIn, uint8_t* from) {
-	struct Cold* k = addCold(c, COLD_STEP, from);
-	k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) in->openOut << 17;
+static bool jumps(const struct Inst* in) {
+	return in->kind == K_BRANCH || in->kind == K_JMP || in->kind == K_JSR || in->kind == K_RTS;
+}
+
+// The whole instruction on the interpreter instead, from cold code, then on after it or from where
+// it went
+static struct Cold* coldStep(struct Compiler* c, const struct Inst* in, bool openIn, uint8_t* from) {
+	struct Cold* k = addCold(c, jumps(in) ? COLD_STEP_JUMP : COLD_STEP, from);
+	k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) (!jumps(in) && in->openOut) << 17;
 	k->in = in;
+	return k;
+}
+
+static uintptr_t mapOf(const struct Jit* jit, uint16_t address, bool write) {
+	return (write ? jit->wmap : jit->rmap)[address >> JIT_CHUNK_SHIFT];
+}
+
+// The register that map (rmap or wmap's entry) is in, for the byte at it plus an address: x20 for
+// the zero page's, else x4
+static int mapBase(struct Compiler* c, uintptr_t map) {
+	struct Jit* jit = c->jit;
+	if (!jit->mapped || map == jit->zpHost) {
+		return X_RAM;
+	}
+	intptr_t d = (intptr_t) (map - jit->zpHost);
+	if (d > -0x1000000 && d < 0x1000000 && !(d & 0xFFF)) {
+		aDpImm(&c->e, (d < 0 ? A_SUB_IMM : A_ADD_IMM) | W64, 4, X_RAM, (unsigned) (d < 0 ? -d : d));
+	} else {
+		aMovImm64(&c->e, 4, (uint64_t) map);
+	}
+	return 4;
+}
+
+// A byte or 16 bits of plain memory at a fixed address
+static void fixedLoad(struct Compiler* c, uint32_t op, int rt, uint16_t address) {
+	struct Jit* jit = c->jit;
+	uintptr_t map = mapOf(jit, address, false);
+	if (!jit->mapped || map == jit->zpHost) {
+		ramLoad(&c->e, op, rt, address);
+		return;
+	}
+	aMovImm64(&c->e, 4, (uint64_t) (map + address));
+	if (op == L_LDRB) {
+		aLdrb(&c->e, rt, 4, 0);
+	} else {
+		aLdrh(&c->e, rt, 4, 0);
+	}
 }
 
 // A rewritten operand, read as the instruction runs
 static void varOperand(struct Compiler* c, const struct Inst* in, int reg, int size) {
-	ramLoad(&c->e, size == 1 ? L_LDRB : L_LDRH, reg, (uint16_t) (in->pc + 1));
+	fixedLoad(c, size == 1 ? L_LDRB : L_LDRH, reg, (uint16_t) (in->pc + 1));
+}
+
+// A zero page address in w0 that must be in its plain part, a pointer's two bytes when pair
+static void zpCheck(struct Compiler* c, const struct Inst* in, bool openIn, bool pair) {
+	struct Emitter* e = &c->e;
+	uint32_t low = c->jit->zpLow;
+	if (!low) {
+		return;
+	}
+	aDpImm(e, A_SUBS_IMM, ZR, 0, low);
+	coldStep(c, in, openIn, aBcond(e, C_LO, NULL));
+	if (pair) {
+		aDpImm(e, A_SUBS_IMM, ZR, 0, 0xFF);
+		coldStep(c, in, openIn, aBcond(e, C_EQ, NULL));
+	}
 }
 
 // The 16 bits at the zero page address in w0, into w1
@@ -382,7 +456,7 @@ static void pointer(struct Emitter* e) {
 }
 
 // The effective address into w1, from an operand read as it runs
-static void varAddress(struct Compiler* c, const struct Inst* in) {
+static void varAddress(struct Compiler* c, const struct Inst* in, bool openIn) {
 	struct Emitter* e = &c->e;
 	switch (in->mode) {
 	case M_ZP:
@@ -411,6 +485,7 @@ static void varAddress(struct Compiler* c, const struct Inst* in) {
 		varOperand(c, in, 0, 1);
 		break;
 	}
+	zpCheck(c, in, openIn, true);
 	pointer(e);
 	if (in->mode == M_IZY) {
 		aMov(e, 2, 1);
@@ -423,32 +498,62 @@ static void compareTop(struct Compiler* c) {
 	aDp(&c->e, A_SUBS, ZR, 1, TMP, S_LSL, 0);
 }
 
-// The effective address into w1; a value there may be an I/O register's, which sends the whole
-// instruction to the interpreter unless its access is the console's to make (io).
-static void address(struct Compiler* c, const struct Inst* in, bool openIn) {
+// A carry into the next page costs more (w2: the address before the index)
+static void crossCost(struct Compiler* c, const struct Inst* in) {
 	struct Emitter* e = &c->e;
+	if (!in->crossCost) {
+		return;
+	}
+	if (in->mode == M_IZY || in->var) {
+		aDp(e, A_EOR, 2, 2, 1, S_LSL, 0);
+		aLogicImm(e, A_ANDS_IMM, ZR, 2, 0xFF00);
+		ticksAdd(e, 3, in->crossCost);
+		aCselX(e, X_T, 3, X_T, C_NE);
+	} else {
+		aDpImm(e, A_SUBS_IMM, ZR, guestReg[in->mode == M_ABX ? R_X : R_Y], 0xFF - (in->operand & 0xFF));
+		ticksAdd(e, 3, in->crossCost);
+		aCselX(e, X_T, 3, X_T, C_HI);
+	}
+}
+
+// The effective address into w1, and the register its memory is from (its byte is at that plus w1).
+// An address outside plain memory sends the instruction to the console's read or write (io, which
+// the caller points back to after the access) or else to the interpreter.
+static int address(struct Compiler* c, const struct Inst* in, bool openIn, bool write, struct Cold** io) {
+	struct Emitter* e = &c->e;
+	struct Jit* jit = c->jit;
+	*io = NULL;
+	bool zp = false;
+	int base = X_RAM;
+	bool dummy = false;
 	if (in->var) {
-		varAddress(c, in);
-		if (in->mode < M_ABS) {
-			return;
-		}
+		varAddress(c, in, openIn);
+		zp = in->mode < M_ABS;
 	} else switch (in->mode) {
 	case M_ZP:
 	case M_ABS:
 		aMovImm(e, 1, in->operand);
-		return;
+		if (!in->mayIo) {
+			return mapBase(c, mapOf(jit, in->operand, write));
+		}
+		break;
 	case M_ZPX:
 	case M_ZPY:
 		aDpImm(e, A_ADD_IMM, 1, guestReg[in->mode == M_ZPX ? R_X : R_Y], in->operand);
 		byte(e, 1);
-		return;
+		zp = true;
+		break;
 	case M_ABX:
 	case M_ABY:
 		aAddImm(e, 1, guestReg[in->mode == M_ABX ? R_X : R_Y], in->operand, TMP);
+		if (!in->mayIo) {
+			base = mapBase(c, mapOf(jit, in->operand, write));
+		}
 		break;
 	case M_IZX:
 		aDpImm(e, A_ADD_IMM, 0, guestReg[R_X], in->operand);
 		byte(e, 0);
+		zpCheck(c, in, openIn, true);
 		pointer(e);
 		break;
 	case M_IZY:
@@ -463,28 +568,61 @@ static void address(struct Compiler* c, const struct Inst* in, bool openIn) {
 		if (in->mode == M_IZY) {
 			aMov(e, 2, 1);
 			aDp(e, A_ADD, 1, 1, guestReg[R_Y], S_LSL, 0);
+			dummy = jit->mapped && (in->crossCost || write);
 		}
 		break;
 	default:
-		return;
+		return X_RAM;
 	}
-	if (in->mayIo && !in->io) {
-		compareTop(c);
-		coldStep(c, in, openIn, aBcond(e, C_HS, NULL));
+	if (dummy) {
+		aDp(e, A_EOR, 3, 1, 2, S_LSL, 0);
+		aLogicImm(e, A_ANDS_IMM, ZR, 3, 0xFF00);
+		struct Cold* k = addCold(c, COLD_DUMMY, aBcond(e, C_NE, NULL));
+		k->in = in;
+		k->packed = in->pc | (uint32_t) openIn << 16 | (uint32_t) in->openOut << 17;
+		k->back = e->p;
 	}
-	// A carry into the next page costs more
-	if (in->crossCost) {
-		if (in->mode == M_IZY || in->var) {
-			aDp(e, A_EOR, 2, 2, 1, S_LSL, 0);
-			aLogicImm(e, A_ANDS_IMM, ZR, 2, 0xFF00);
-			ticksAdd(e, 3, in->crossCost);
-			aCselX(e, X_T, 3, X_T, C_NE);
+	// The console's read or write counts the carry; the interpreter, its own
+	if (in->io) {
+		crossCost(c, in);
+	}
+	if (in->mayIo) {
+		// Where it isn't plain memory
+		uint8_t* away;
+		if (zp) {
+			if (!jit->zpLow) {
+				return base;
+			}
+			aDpImm(e, A_SUBS_IMM, ZR, 1, jit->zpLow);
+			away = aBcond(e, C_LO, NULL);
+		} else if (!jit->mapped) {
+			compareTop(c);
+			away = aBcond(e, C_HS, NULL);
 		} else {
-			aDpImm(e, A_SUBS_IMM, ZR, guestReg[in->mode == M_ABX ? R_X : R_Y], 0xFF - (in->operand & 0xFF));
-			ticksAdd(e, 3, in->crossCost);
-			aCselX(e, X_T, 3, X_T, C_HI);
+			unsigned table = write ? JIT(wmap) : JIT(rmap);
+			if (in->banked) {
+				aLdrX(e, 4, X_JIT, table + (in->operand >> JIT_CHUNK_SHIFT) * (unsigned) sizeof(uintptr_t));
+			} else {
+				aAndBits(e, 1, 1, 0, 16);
+				aLsrImm(e, 3, 1, JIT_CHUNK_SHIFT);
+				aAddImmX(e, 4, X_JIT, table);
+				aLdst(e, L_LDRX, 4, 4, 3, L_UXTW | 0x1000);
+			}
+			aDpImm(e, A_SUBS_IMM | W64, ZR, 4, 0);
+			away = aBcond(e, C_EQ, NULL);
+			base = 4;
+		}
+		if (in->io) {
+			*io = addCold(c, write ? COLD_IO_WRITE : COLD_IO_READ, away);
+			(*io)->in = in;
+		} else {
+			coldStep(c, in, openIn, away);
 		}
 	}
+	if (!in->io) {
+		crossCost(c, in);
+	}
+	return base;
 }
 
 // The console's read or write for the address in w1
@@ -493,15 +631,9 @@ static void ioCall(struct Compiler* c, const struct Inst* in, const uint8_t* to)
 	aBl(&c->e, to);
 }
 
-// Sends an address in w1 that is outside the RAM to the console's read or write
-static struct Cold* ioCheck(struct Compiler* c, const struct Inst* in, int kind) {
-	if (!in->mayIo || !in->io) {
-		return NULL;
-	}
-	compareTop(c);
-	struct Cold* k = addCold(c, kind, aBcond(&c->e, C_HS, NULL));
-	k->in = in;
-	return k;
+// An I/O register at a fixed address
+static bool fixedIo(const struct Inst* in) {
+	return !in->var && !in->banked && (in->mode == M_ABS || in->mode == M_ZP) && in->mayIo;
 }
 
 // The operand byte into w0, or a constant
@@ -515,16 +647,15 @@ static bool operand(struct Compiler* c, const struct Inst* in, bool openIn, uint
 		*imm = (uint8_t) in->operand;
 		return true;
 	}
-	if (!in->var && in->mode == M_ABS && in->mayIo) {
-		// Always an I/O register
-		aMovImm(e, 1, in->operand);
+	if (fixedIo(in)) {
+		aMovImm(e, 1, in->operand | (uint32_t) in->busBefore << 16);
 		ioCall(c, in, routine.ioRead);
-	} else if (!in->var && (in->mode == M_ZP || in->mode == M_ABS)) {
-		ramLoad(e, L_LDRB, 0, in->operand);
+	} else if (!in->var && !in->mayIo && (in->mode == M_ZP || in->mode == M_ABS)) {
+		fixedLoad(c, L_LDRB, 0, in->operand);
 	} else {
-		address(c, in, openIn);
-		struct Cold* io = ioCheck(c, in, COLD_IO_READ);
-		aLdst(e, L_LDRB, 0, X_RAM, 1, L_UXTW);
+		struct Cold* io;
+		int base = address(c, in, openIn, false, &io);
+		aLdst(e, L_LDRB, 0, base, 1, L_UXTW);
 		if (io) {
 			io->back = e->p;
 		}
@@ -540,22 +671,38 @@ static void operandW0(struct Compiler* c, const struct Inst* in, bool openIn) {
 	}
 }
 
-// A byte (register value) to the address in w1; a write where code was compiled from goes to the
-// helper.
-static void store(struct Compiler* c, int value) {
+// A byte (register value) to the address in w1, its memory from base; a write where code was
+// compiled from goes to the helper.
+static void store(struct Compiler* c, int value, int base) {
 	struct Emitter* e = &c->e;
 	aLdst(e, L_LDRB, 3, X_MAP, 1, L_UXTW);
 	struct Cold* k = addCold(c, COLD_WRITE, aCbnz(e, 3, NULL));
 	k->value = value;
-	aLdst(e, L_STRB, value, X_RAM, 1, L_UXTW);
+	aLdst(e, L_STRB, value, base, 1, L_UXTW);
 	k->back = e->p;
+}
+
+// The stack pointer must be in [low, high] for the instruction's pushes and pulls to stay in the
+// stack page's plain part
+static void stackCheck(struct Compiler* c, const struct Inst* in, bool openIn, int low, int high) {
+	struct Emitter* e = &c->e;
+	if (!c->jit->stackLow) {
+		return;
+	}
+	if (low < 0) {
+		low = 0;
+	}
+	aDpImm(e, A_SUB_IMM, 3, guestReg[R_S], (unsigned) low);
+	aDpImm(e, A_SUBS_IMM, ZR, 3, (unsigned) (high - low));
+	coldStep(c, in, openIn, aBcond(e, C_HI, NULL));
 }
 
 static void push(struct Compiler* c, int value) {
 	struct Emitter* e = &c->e;
 	int s = guestReg[R_S];
+	int base = mapBase(c, c->jit->stackHost);
 	aDpImm(e, A_ADD_IMM, 1, s, 0x100);
-	store(c, value);
+	store(c, value, base);
 	aDpImm(e, A_SUB_IMM, s, s, 1);
 	byte(e, s);
 }
@@ -563,10 +710,11 @@ static void push(struct Compiler* c, int value) {
 static void pull(struct Compiler* c, int dst) {
 	struct Emitter* e = &c->e;
 	int s = guestReg[R_S];
+	int base = mapBase(c, c->jit->stackHost);
 	aDpImm(e, A_ADD_IMM, s, s, 1);
 	byte(e, s);
 	aDpImm(e, A_ADD_IMM, 1, s, 0x100);
-	aLdst(e, L_LDRB, dst, X_RAM, 1, L_UXTW);
+	aLdst(e, L_LDRB, dst, base, 1, L_UXTW);
 }
 
 // A flag in P from the low bit of a register
@@ -633,11 +781,32 @@ static void jumpTo(struct Compiler* c, const struct Inst* in) {
 	dispatch(e);
 }
 
+// With an open bus: in is done as far as the interpreter is concerned (nothing of it can run there
+// from here), for jitHelperStep or the exit to find the bus's value from
+static void lastPc(struct Compiler* c, const struct Inst* in) {
+	if (c->jit->io.bus && in->kind != K_STEP && in->kind != K_STEP_JUMP) {
+		aMovImm(&c->e, 3, in->pc);
+		aStr(&c->e, 3, X_JIT, JIT(lastPc));
+	}
+}
+
 static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int* d) {
 	struct Emitter* e = &c->e;
 	uint32_t next = (uint32_t) (uint16_t) (in->pc + in->len) | (uint32_t) in->openOut << 16;
 	int a = guestReg[R_A];
 	uint8_t imm = 0;
+	struct Cold* io;
+	int base;
+	c->noCheck = false;
+	if (c->jit->io.stepAtDeadline && in->kind != K_STEP && in->kind != K_STEP_JUMP) {
+		// Run to the deadline on the interpreter, which looks at the console between its accesses
+		aDpImm(e, A_ADDS_IMM | W64, ZR, X_T, (unsigned) in->maxCost);
+		coldStep(c, in, openIn, aBcond(e, C_PL, NULL));
+		c->noCheck = !in->io;
+	}
+	if (in->kind == K_BRANCH || in->kind == K_JMP) {
+		lastPc(c, in);
+	}
 	switch (in->kind) {
 	case K_STEP:
 	case K_STEP_JUMP:
@@ -664,16 +833,14 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		break;
 	case K_STORE: {
 		int value = in->reg == R_ZERO ? ZR : guestReg[in->reg];
-		if (!in->var && in->mode == M_ABS && in->mayIo) {
-			// Always an I/O register
+		if (fixedIo(in)) {
 			aMovImm(e, 1, in->operand);
 			aMov(e, 2, value);
 			ioCall(c, in, routine.ioWrite);
 			break;
 		}
-		address(c, in, openIn);
-		struct Cold* io = ioCheck(c, in, COLD_IO_WRITE);
-		store(c, value);
+		base = address(c, in, openIn, true, &io);
+		store(c, value, base);
 		if (io) {
 			io->value = value;
 			io->back = e->p;
@@ -745,9 +912,10 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 	case K_DEC: {
 		bool memory = in->mode != M_ACC && in->mode != M_IMP;
 		int reg = memory ? 0 : guestReg[in->reg];
+		base = X_RAM;
 		if (memory) {
-			address(c, in, openIn);
-			aLdst(e, L_LDRB, 0, X_RAM, 1, L_UXTW);
+			base = address(c, in, openIn, true, &io);
+			aLdst(e, L_LDRB, 0, base, 1, L_UXTW);
 		}
 		if (in->kind == K_INC || in->kind == K_DEC) {
 			aDpImm(e, in->kind == K_INC ? A_ADD_IMM : A_SUB_IMM, reg, reg, 1);
@@ -758,7 +926,7 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		if (memory) {
 			aMov(e, W_NZ, 0);
 			c->nz = W_NZ;
-			store(c, 0);
+			store(c, 0, base);
 		} else {
 			c->nz = reg;
 		}
@@ -788,13 +956,16 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		*d = 1;
 		break;
 	case K_PUSH:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFF);
 		push(c, guestReg[in->reg]);
 		break;
 	case K_PHP:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFF);
 		materializeP(c);
 		push(c, 0);
 		break;
 	case K_PULL:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFE);
 		pull(c, guestReg[in->reg]);
 		c->nz = guestReg[in->reg];
 		break;
@@ -847,6 +1018,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		linkExit(c, in->operand, in->openOut, c->nz);
 		return;
 	case K_JSR: {
+		stackCheck(c, in, openIn, (int) c->jit->stackLow + 1, 0xFF);
+		lastPc(c, in);
 		uint16_t back = (uint16_t) (in->pc + 2);
 		aMovImm(e, 0, back >> 8);
 		push(c, 0);
@@ -862,6 +1035,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		return;
 	}
 	case K_RTS:
+		stackCheck(c, in, openIn, (int) c->jit->stackLow, 0xFD);
+		lastPc(c, in);
 		pull(c, 2);
 		pull(c, 0);
 		aDp(e, A_ORR, 1, 2, 0, S_LSL, 8);
@@ -882,6 +1057,33 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		aMovImm(e, 1, k->packed);
 		aBl(e, routine.step);
 		aB(e, k->back);
+		break;
+	case COLD_DUMMY: {
+		aDpImm(e, A_SUB_IMM, 3, 1, 0x100);
+		aUbfx(e, 3, 3, JIT_CHUNK_SHIFT, 16 - JIT_CHUNK_SHIFT);
+		aAddImmX(e, 4, X_JIT, JIT(rmap));
+		aLdst(e, L_LDRX, 4, 4, 3, L_UXTW | 0x1000);
+		aDpImm(e, A_SUBS_IMM | W64, ZR, 4, 0);
+		uint8_t* none = aBcond(e, C_EQ, NULL);
+		aAddImmX(e, 4, X_JIT, JIT(chunkFlags));
+		aLdst(e, L_LDRB, 4, 4, 3, L_UXTW);
+		uint8_t* banked = aTbnz(e, 4, (unsigned) __builtin_ctz(CHUNK_BANKED), NULL);
+		aB(e, k->back);
+		patchHere(e, none);
+		patchHere(e, banked);
+		nzToW27(e, k->nz);
+		aMovImm(e, 1, k->packed);
+		aBl(e, routine.step);
+		aB(e, k->end);
+		break;
+	}
+	case COLD_STEP_JUMP:
+		nzToW27(e, k->nz);
+		aMovImm(e, 1, k->packed);
+		aBl(e, routine.step);
+		aLdrX(e, 2, X_JIT, JIT(cpu));
+		aLdrh(e, 1, 2, CPU(pc));
+		dispatch(e);
 		break;
 	case COLD_DUE:
 		nzToW27(e, k->nz);
@@ -905,6 +1107,9 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		aB(e, k->back);
 		break;
 	case COLD_IO_READ:
+		if (c->jit->io.bus) {
+			aMovImm(e, 1, k->in->operand | (uint32_t) k->in->busBefore << 16);
+		}
 		ioCall(c, k->in, routine.ioRead);
 		aB(e, k->back);
 		break;
@@ -916,6 +1121,10 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 	case COLD_TAKEN: {
 		const struct Inst* in = k->in;
 		aDpImm(e, A_ADDS_IMM | W64, X_T, X_T, (unsigned) in->takenCost);
+		if (c->jit->io.stepAtDeadline) {
+			linkExit(c, in->operand, in->takenOpenOut, k->nz);
+			break;
+		}
 		uint8_t* due = aBcond(e, C_PL, NULL);
 		uint8_t* resume = e->p;
 		linkExit(c, in->operand, in->takenOpenOut, k->nz);
@@ -944,9 +1153,13 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	for (int i = 0; i < count; i++) {
 		const struct Inst* in = &insts[i];
 		int first = c->coldCount;
+		if (i && insts[i - 1].kind != K_BRANCH) {
+			lastPc(c, &insts[i - 1]);
+		}
 		emitInst(c, in, open, &d);
 		// A whole instruction on the interpreter comes back after its look at the console
 		for (int k = first; k < c->coldCount; k++) {
+			c->cold[k].end = c->e.p;
 			if (c->cold[k].kind == COLD_STEP) {
 				c->cold[k].back = c->e.p;
 			}
@@ -955,6 +1168,9 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	}
 	const struct Inst* last = &insts[count - 1];
 	if (jitFallsThrough(last)) {
+		if (last->kind != K_BRANCH) {
+			lastPc(c, last);
+		}
 		linkExit(c, (uint16_t) (last->pc + last->len), last->openOut, c->nz);
 	}
 	for (int k = 0; k < c->coldCount; k++) {

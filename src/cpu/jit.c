@@ -21,6 +21,108 @@ static bool busy(const struct M6502* c) {
 	return c->intPrev || c->intNow || wanted(c) || c->jammed || c->waiting;
 }
 
+// --- The console's memory
+
+// A byte of code (0 where nothing can be compiled from)
+static uint8_t codeByte(const struct Jit* jit, uint16_t address) {
+	if (!jit->mapped) {
+		return jit->io.ram[address];
+	}
+	uintptr_t base = jit->rmap[address >> JIT_CHUNK_SHIFT];
+	return base ? *(const uint8_t*) (base + address) : 0;
+}
+
+// Whether code can be compiled from [address, address + size)
+static bool codeOk(const struct Jit* jit, uint32_t address, uint32_t size) {
+	if (!jit->mapped) {
+		return address + size <= jit->io.ramTop;
+	}
+	if (address + size > 0x10000) {
+		return false;
+	}
+	for (uint32_t chunk = address >> JIT_CHUNK_SHIFT; chunk <= (address + size - 1) >> JIT_CHUNK_SHIFT; chunk++) {
+		if (!(jit->chunkFlags[chunk] & CHUNK_CODE) || !jit->rmap[chunk]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Where accesses to [from, to] go: all plain memory, in one piece and mapped there for good; some
+// to a chunk that may be mapped elsewhere; or none to memory at all
+enum { AT_PLAIN, AT_BANKED, AT_IO };
+
+static int where(const struct Jit* jit, uint32_t from, uint32_t to, bool write) {
+	if (!jit->mapped) {
+		return to < jit->io.ramTop ? AT_PLAIN : from >= jit->io.ramTop ? AT_IO : AT_BANKED;
+	}
+	if (to > 0xFFFF) {
+		return AT_BANKED;
+	}
+	const uintptr_t* map = write ? jit->wmap : jit->rmap;
+	uintptr_t first = map[from >> JIT_CHUNK_SHIFT];
+	bool plain = first, none = true;
+	for (uint32_t chunk = from >> JIT_CHUNK_SHIFT; chunk <= to >> JIT_CHUNK_SHIFT; chunk++) {
+		plain = plain && map[chunk] == first && !(jit->chunkFlags[chunk] & CHUNK_BANKED);
+		none = none && !map[chunk];
+	}
+	return plain ? AT_PLAIN : none ? AT_IO : AT_BANKED;
+}
+
+// Whether reads of [from, to] can't have anything to them but their byte and ticks: plain memory, or
+// a chunk that has been mapped elsewhere (the consoles' banks of ROM, never their I/O registers).
+// The 6502's dummy reads must go there to be compiled.
+static bool quiet(const struct Jit* jit, uint32_t from, uint32_t to) {
+	if (!jit->mapped) {
+		return true;
+	}
+	if (to > 0xFFFF) {
+		return false;
+	}
+	for (uint32_t chunk = from >> JIT_CHUNK_SHIFT; chunk <= to >> JIT_CHUNK_SHIFT; chunk++) {
+		if (!jit->rmap[chunk] && !(jit->chunkFlags[chunk] & CHUNK_BANKED)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The lowest address from which the zero page or the stack page (from chunk first, of four) is
+// plain memory in one piece, and the host address of address 0 there
+static uint32_t pieceLow(const struct Jit* jit, unsigned first, uintptr_t* host) {
+	uint32_t low = 0x100;
+	*host = 0;
+	for (int chunk = (int) first + 3; chunk >= (int) first; chunk--) {
+		uintptr_t r = jit->rmap[chunk];
+		if (!r || jit->wmap[chunk] != r || (*host && r != *host)) {
+			break;
+		}
+		*host = r;
+		low = (uint32_t) (chunk - (int) first) << JIT_CHUNK_SHIFT;
+	}
+	return low;
+}
+
+static void mapLows(struct Jit* jit) {
+	if (!jit->mapped) {
+		jit->zpLow = jit->stackLow = 0;
+		jit->zpHost = jit->stackHost = (uintptr_t) jit->io.ram;
+		return;
+	}
+	jit->zpLow = pieceLow(jit, 0, &jit->zpHost);
+	jit->stackLow = pieceLow(jit, 4, &jit->stackHost);
+	if (jit->stackLow < 0x100 && jit->zpLow < 0x100) {
+		intptr_t d = (intptr_t) (jit->stackHost - jit->zpHost);
+		if (d < INT32_MIN / 2 || d > INT32_MAX / 2) {
+			// Too far apart for compiled code to reach the stack from the zero page's memory
+			jit->stackLow = 0x100;
+		}
+	} else if (jit->stackLow < 0x100) {
+		jit->stackLow = 0x100;
+	}
+	jit->ram = (uint8_t*) jit->zpHost;
+}
+
 // --- Decoding
 
 static void op(struct Inst* in, int kind, int mode, int reg) {
@@ -206,10 +308,97 @@ static uint8_t branchFlags(const struct Inst* in, bool taken) {
 	return FLAG_U | (taken == in->when ? flag[in->cond] : 0);
 }
 
+// Where the data may be outside the memory, on a console that maps it
+static void mapped(const struct Jit* jit, struct Inst* in) {
+	bool write = in->kind == K_STORE || (in->kind >= K_ASL && in->kind <= K_DEC && in->mode != M_ACC && in->mode != M_IMP);
+	bool rmw = write && in->kind != K_STORE;
+	if (jit->stackLow >= 0x100) {
+		// No plain stack: pushes and pulls are the interpreter's
+		switch (in->kind) {
+		case K_PUSH:
+		case K_PULL:
+		case K_PHP:
+			in->kind = K_STEP;
+			return;
+		case K_JSR:
+		case K_RTS:
+			in->kind = K_STEP_JUMP;
+			return;
+		}
+	}
+	switch (in->mode) {
+	case M_ZP:
+	case M_ABS:
+		if (in->kind == K_JMP || in->kind == K_JSR) {
+			break;
+		}
+		if (in->var) {
+			in->mayIo = true;
+			break;
+		}
+		switch (where(jit, in->operand, in->operand, write)) {
+		case AT_BANKED:
+			in->mayIo = in->banked = true;
+			if (rmw) {
+				in->kind = K_STEP;
+			}
+			break;
+		case AT_IO:
+			in->mayIo = true;
+			if (!in->io) {
+				in->kind = K_STEP;
+			}
+			break;
+		}
+		break;
+	case M_ZPX:
+	case M_ZPY:
+		// Its dummy read is of the operand's address
+		if (in->var || !quiet(jit, in->operand, in->operand)) {
+			in->kind = K_STEP;
+		}
+		in->mayIo = jit->zpLow > 0;
+		break;
+	case M_ABX:
+	case M_ABY:
+		// Its dummy read is in the operand's page
+		if (in->var || !quiet(jit, in->operand & 0xFF00, in->operand | 0xFF)) {
+			in->kind = K_STEP;
+			break;
+		}
+		switch (where(jit, in->operand, in->operand + 0xFFu, write)) {
+		case AT_BANKED:
+			in->mayIo = true;
+			break;
+		case AT_IO:
+			if (!in->io) {
+				in->kind = K_STEP;
+			}
+			in->mayIo = true;
+			break;
+		}
+		break;
+	case M_IZY:
+	case M_IZP:
+		// The pointer must be in the zero page's plain part
+		if (in->var || in->operand < jit->zpLow || ((in->operand + 1) & 0xFF) < jit->zpLow) {
+			in->kind = K_STEP;
+		}
+		in->mayIo = true;
+		break;
+	case M_IZX:
+		// Its dummy read is of the operand's address
+		if (in->var || !quiet(jit, in->operand, in->operand)) {
+			in->kind = K_STEP;
+		}
+		in->mayIo = true;
+		break;
+	}
+}
+
 // Decodes the instruction at pc, counting its ticks from the fetch saving known at its start.
 static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* in) {
-	const uint8_t* ram = jit->io.ram;
-	uint8_t bytes[3] = { ram[pc], ram[(uint16_t) (pc + 1)], ram[(uint16_t) (pc + 2)] };
+	uint8_t bytes[3] = { codeByte(jit, pc), codeByte(jit, (uint16_t) (pc + 1)), codeByte(jit, (uint16_t) (pc + 2)) };
 	memset(in, 0, sizeof(*in));
 	in->pc = pc;
 	in->opcode = bytes[0];
@@ -255,8 +444,15 @@ static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* i
 	if (in->kind != K_STEP && in->kind != K_STEP_JUMP && in->mode != M_IMP && in->mode != M_ACC) {
 		in->var = jit->smc[(uint16_t) (pc + 1)] >= SMC_LIMIT ||
 			(in->mode >= M_ABS && in->mode <= M_ABY && jit->smc[(uint16_t) (pc + 2)] >= SMC_LIMIT);
+		// A 16-bit operand rewritten as it runs is read in one piece, which two chunks mapped apart
+		// don't make
+		bool apart = in->var && jit->mapped && in->mode >= M_ABS && in->mode <= M_ABY &&
+			jit->rmap[(uint16_t) (pc + 1) >> JIT_CHUNK_SHIFT] != jit->rmap[(uint16_t) (pc + 2) >> JIT_CHUNK_SHIFT];
 		if (in->var && in->mode == M_REL) {
 			in->kind = K_STEP_JUMP;
+			in->var = false;
+		} else if (apart) {
+			in->kind = in->kind == K_JMP || in->kind == K_JSR ? K_STEP_JUMP : K_STEP;
 			in->var = false;
 		}
 	}
@@ -270,7 +466,13 @@ static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* i
 	case K_SBC:
 	case K_CMP:
 	case K_BIT:
-		in->io = jit->io.read && jit->io.write && in->mode >= M_ABS && in->mode <= M_IZP && dataLast(in, &t);
+		in->io = jit->io.read && jit->io.write && ((in->mode >= M_ABS && in->mode <= M_IZP) || (jit->mapped && in->mode == M_ZP))
+			&& dataLast(in, &t);
+		if (jit->io.bus) {
+			// The bus's value before the data is then the operand's last byte
+			in->io = in->io && !in->var && (in->mode == M_ABS || in->mode == M_ZP);
+			in->busBefore = in->mode == M_ABS ? bytes[2] : bytes[1];
+		}
 		break;
 	}
 	if (in->mode == M_ABX || in->mode == M_ABY || in->mode == M_IZY) {
@@ -294,33 +496,41 @@ static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* i
 		break;
 	}
 	// Where the data may be outside the RAM
-	uint32_t top = jit->io.ramTop;
-	switch (in->mode) {
-	case M_ABS:
-		if (in->var) {
-			in->mayIo = in->kind != K_JMP && in->kind != K_JSR;
-		} else if (in->kind != K_JMP && in->kind != K_JSR && in->operand >= top) {
-			in->mayIo = true;
-			if (!in->io) {
-				in->kind = K_STEP;
+	if (jit->mapped) {
+		mapped(jit, in);
+	} else {
+		uint32_t top = jit->io.ramTop;
+		switch (in->mode) {
+		case M_ABS:
+			if (in->var) {
+				in->mayIo = in->kind != K_JMP && in->kind != K_JSR;
+			} else if (in->kind != K_JMP && in->kind != K_JSR && in->operand >= top) {
+				in->mayIo = true;
+				if (!in->io) {
+					in->kind = K_STEP;
+				}
 			}
-		}
-		break;
-	case M_ABX:
-	case M_ABY:
-		if (in->var) {
+			break;
+		case M_ABX:
+		case M_ABY:
+			if (in->var) {
+				in->mayIo = true;
+			} else if (in->operand >= top && !in->io) {
+				in->kind = K_STEP;
+			} else if (in->operand + 0xFFu >= top) {
+				in->mayIo = true;
+			}
+			break;
+		case M_IZX:
+		case M_IZY:
+		case M_IZP:
 			in->mayIo = true;
-		} else if (in->operand >= top && !in->io) {
-			in->kind = K_STEP;
-		} else if (in->operand + 0xFFu >= top) {
-			in->mayIo = true;
+			break;
 		}
-		break;
-	case M_IZX:
-	case M_IZY:
-	case M_IZP:
-		in->mayIo = true;
-		break;
+	}
+	in->maxCost = in->cost + in->crossCost > in->takenCost ? in->cost + in->crossCost : in->takenCost;
+	if (in->io) {
+		in->maxCost += jit->io.ioExtra;
 	}
 	if (in->kind == K_STEP || in->kind == K_STEP_JUMP) {
 		in->mode = M_IMP;
@@ -420,15 +630,18 @@ static bool invalidate(struct Jit* jit, uint32_t start, uint32_t end, const stru
 	return hit;
 }
 
+static void freeList(struct Block** list) {
+	while (*list) {
+		struct Block* next = (*list)->nextInPage;
+		freeBlock(*list);
+		*list = next;
+	}
+}
+
 static void freeAll(struct Jit* jit) {
 	for (int page = 0; page < 256; page++) {
-		struct Block* b = jit->pages[page];
-		while (b) {
-			struct Block* next = b->nextInPage;
-			freeBlock(b);
-			b = next;
-		}
-		jit->pages[page] = NULL;
+		freeList(&jit->pages[page]);
+		freeList(&jit->parkedPages[page]);
 	}
 	while (jit->dead) {
 		struct Block* next = jit->dead->nextInPage;
@@ -445,6 +658,104 @@ void jitFlush(struct Jit* jit) {
 	memset(jit->codeMap, 0, 0x10000);
 	jit->codeNext = jit->codeStart;
 	jit->flushes++;
+}
+
+// Puts a block compiled from ROM aside while its chunks show something else: no jumps reach it, but
+// it keeps its code and its own links.
+static void parkBlock(struct Jit* jit, struct Block* block) {
+	jit->lookup[block->pc] = jit->missRoutine;
+	for (struct Link* link = block->incoming; link; link = link->nextIn) {
+		backendPatch(link->site, link->stub);
+		link->to = NULL;
+	}
+	block->incoming = NULL;
+	for (struct Block** at = &jit->pages[block->pc >> 8]; *at; at = &(*at)->nextInPage) {
+		if (*at == block) {
+			*at = block->nextInPage;
+			break;
+		}
+	}
+	block->parked = true;
+	block->nextInPage = jit->parkedPages[block->pc >> 8];
+	jit->parkedPages[block->pc >> 8] = block;
+}
+
+static uintptr_t mapAt(const struct Jit* jit, uint32_t address) {
+	return jit->rmap[address >> JIT_CHUNK_SHIFT];
+}
+
+// Whether the block's bytes are in chunks that only read
+static bool fromRom(const struct Jit* jit, uint32_t pc, uint32_t end) {
+	if (!jit->mapped) {
+		return false;
+	}
+	for (uint32_t chunk = pc >> JIT_CHUNK_SHIFT; chunk <= (end - 1) >> JIT_CHUNK_SHIFT; chunk++) {
+		if (jit->wmap[chunk]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// A block parked at pc that the map shows again
+static struct Block* unpark(struct Jit* jit, uint16_t pc) {
+	for (struct Block** at = &jit->parkedPages[pc >> 8]; *at; at = &(*at)->nextInPage) {
+		struct Block* b = *at;
+		if (b->pc != pc || b->mapFirst != mapAt(jit, b->pc) || b->mapLast != mapAt(jit, b->end - 1)
+			|| !codeOk(jit, b->pc, b->end - b->pc) || !fromRom(jit, b->pc, b->end)) {
+			continue;
+		}
+		*at = b->nextInPage;
+		b->parked = false;
+		b->nextInPage = jit->pages[pc >> 8];
+		jit->pages[pc >> 8] = b;
+		jit->lookup[pc] = b->entry;
+		markCode(jit, b);
+		return b;
+	}
+	return NULL;
+}
+
+void jitMapChunk(struct Jit* jit, unsigned chunk, const uint8_t* read, uint8_t* write, bool code) {
+	uintptr_t base = (uintptr_t) chunk << JIT_CHUNK_SHIFT;
+	uintptr_t r = read ? (uintptr_t) read - base : 0;
+	uintptr_t w = write ? (uintptr_t) write - base : 0;
+	uint8_t flags = (uint8_t) ((jit->chunkFlags[chunk] & CHUNK_BANKED) | (code ? CHUNK_CODE : 0));
+	if (jit->mapped && r == jit->rmap[chunk] && w == jit->wmap[chunk] && flags == jit->chunkFlags[chunk]) {
+		return;
+	}
+	bool first = !jit->mapped;
+	jit->mapped = true;
+	jit->rmap[chunk] = r;
+	jit->wmap[chunk] = w;
+	if (jit->compiledEver && (!(flags & CHUNK_BANKED) || chunk < 8)) {
+		// Compiled code may have the old map built in: from now on data there is found as it runs
+		jit->chunkFlags[chunk] = flags | CHUNK_BANKED;
+		mapLows(jit);
+		if (jit->codeNext != jit->codeStart) {
+			jitFlush(jit);
+			jit->leave = 1;
+		}
+		return;
+	}
+	jit->chunkFlags[chunk] = flags;
+	if (first || chunk < 8) {
+		mapLows(jit);
+	}
+	uint32_t lo = (uint32_t) base, hi = lo + (1u << JIT_CHUNK_SHIFT);
+	int firstPage = (int) (lo >> 8) - 1;
+	for (int page = firstPage < 0 ? 0 : firstPage; page <= (int) ((hi - 1) >> 8); page++) {
+		struct Block* b = jit->pages[page];
+		while (b) {
+			struct Block* next = b->nextInPage;
+			if (b->pc < hi && b->end > lo && b->rom) {
+				parkBlock(jit, b);
+			}
+			b = next;
+		}
+	}
+	invalidate(jit, lo, hi, NULL);
+	jit->leave = 1;
 }
 
 void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
@@ -482,10 +793,10 @@ static struct Block* compile(struct Jit* jit, uint16_t pc) {
 	int count = 0;
 	uint32_t at = pc;
 	bool open = false;
-	while (count < MAX_BLOCK_INSTS && at < jit->io.ramTop) {
+	while (count < MAX_BLOCK_INSTS && codeOk(jit, at, 1)) {
 		struct Inst* in = &insts[count];
 		decode(jit, (uint16_t) at, open, in);
-		if (at + in->len > jit->io.ramTop) {
+		if (!codeOk(jit, at, in->len)) {
 			break;
 		}
 		count++;
@@ -507,6 +818,11 @@ static struct Block* compile(struct Jit* jit, uint16_t pc) {
 	}
 	block->pc = pc;
 	block->end = at;
+	block->rom = fromRom(jit, pc, at);
+	if (jit->mapped) {
+		block->mapFirst = mapAt(jit, pc);
+		block->mapLast = mapAt(jit, at - 1);
+	}
 	for (int i = 0; i < count; i++) {
 		for (int k = 1; k < insts[i].len; k++) {
 			if (!fixedByte(&insts[i], k)) {
@@ -535,6 +851,7 @@ static struct Block* compile(struct Jit* jit, uint16_t pc) {
 	jit->lookup[pc] = block->entry;
 	markCode(jit, block);
 	jit->compiles++;
+	jit->compiledEver = true;
 	return block;
 }
 
@@ -553,7 +870,7 @@ static struct Block* blockAt(struct Jit* jit, uint16_t pc) {
 // The compiled code for pc. Coming back into the middle of a block (from an interrupt), the
 // interpreter runs on for a while rather than a block compiled from every place that happens.
 static void* entryFor(struct Jit* jit, uint32_t pc, bool mid) {
-	if (pc >= jit->io.ramTop) {
+	if (!codeOk(jit, pc, 1)) {
 		return NULL;
 	}
 	void* entry = jit->lookup[pc];
@@ -565,8 +882,114 @@ static void* entryFor(struct Jit* jit, uint32_t pc, bool mid) {
 		return NULL;
 	}
 	jit->midSteps = 0;
-	struct Block* block = compile(jit, (uint16_t) pc);
+	struct Block* block = unpark(jit, (uint16_t) pc);
+	if (block) {
+		return block->entry;
+	}
+	block = compile(jit, (uint16_t) pc);
 	return block ? block->entry : NULL;
+}
+
+// A byte as compiled code reads it, or -1 where that is the console's read
+static int byteAt(const struct Jit* jit, uint16_t address) {
+	if (!jit->mapped) {
+		return address < jit->io.ramTop ? jit->io.ram[address] : -1;
+	}
+	uintptr_t base = jit->rmap[address >> JIT_CHUNK_SHIFT];
+	return base ? *(const uint8_t*) (base + address) : -1;
+}
+
+// The bus's last value after the instruction at lastPc ran (its last access, as the interpreter
+// makes it), found from the state after; -1 where it can't be found that way
+static int lastBus(const struct Jit* jit) {
+	const struct M6502* c = jit->cpu;
+	uint16_t pc = (uint16_t) jit->lastPc;
+	struct Inst in = { .opcode = (uint8_t) byteAt(jit, pc) };
+	decodeOp(&in, jit->io.cmos);
+	const uint8_t regs[] = { c->a, c->x, c->y, c->s, 0 };
+	int lo = byteAt(jit, (uint16_t) (pc + 1)), hi = byteAt(jit, (uint16_t) (pc + 2));
+	uint16_t next = (uint16_t) (pc + 2);
+	switch (in.kind) {
+	case K_STEP:
+	case K_STEP_JUMP:
+		return -1;
+	case K_LOAD:
+	case K_STORE:
+	case K_PUSH:
+	case K_PULL:
+		return regs[in.reg];
+	case K_PHP:
+		return c->p | FLAG_B | FLAG_U;
+	case K_JMP:
+	case K_JSR:
+		return c->pc >> 8;
+	case K_RTS: {
+		// Taken as open there, its read leaves the high byte pulled before it
+		int value = byteAt(jit, (uint16_t) (c->pc - 1));
+		return value >= 0 ? value : (uint16_t) (c->pc - 1) >> 8;
+	}
+	case K_BRANCH: {
+		static const uint8_t flag[] = { FLAG_N, FLAG_V, FLAG_C, FLAG_Z, 0 };
+		bool taken = in.cond == C_ALWAYS || !!(c->p & flag[in.cond]) == in.when;
+		if (!taken) {
+			return lo;
+		}
+		if ((c->pc ^ next) & 0xFF00) {
+			return byteAt(jit, (uint16_t) ((next & 0xFF00) | (c->pc & 0xFF)));
+		}
+		return hi;
+	}
+	}
+	int ea, p0, p1;
+	switch (in.mode) {
+	case M_IMP:
+	case M_ACC:
+	case M_IMM:
+		return lo;
+	case M_ZP:
+		ea = lo;
+		break;
+	case M_ZPX:
+		ea = (uint8_t) (lo + c->x);
+		break;
+	case M_ZPY:
+		ea = (uint8_t) (lo + c->y);
+		break;
+	case M_ABS:
+	case M_ABX:
+	case M_ABY:
+		if (lo < 0 || hi < 0) {
+			return -1;
+		}
+		ea = (uint16_t) ((lo | hi << 8) + (in.mode == M_ABX ? c->x : in.mode == M_ABY ? c->y : 0));
+		break;
+	case M_IZX:
+	case M_IZY:
+	case M_IZP: {
+		uint8_t zp = (uint8_t) (lo + (in.mode == M_IZX ? c->x : 0));
+		p0 = byteAt(jit, zp);
+		p1 = byteAt(jit, (uint8_t) (zp + 1));
+		if (lo < 0 || p0 < 0 || p1 < 0) {
+			return -1;
+		}
+		ea = (uint16_t) ((p0 | p1 << 8) + (in.mode == M_IZY ? c->y : 0));
+		break;
+	}
+	default:
+		return -1;
+	}
+	return lo < 0 ? -1 : byteAt(jit, (uint16_t) ea);
+}
+
+// Gives the console the bus's value from the last instruction compiled code ran
+static void settleBus(struct Jit* jit) {
+	if (jit->lastPc != LAST_NONE) {
+		int value = lastBus(jit);
+		if (value >= 0) {
+			*jit->io.bus = (uint8_t) value;
+		}
+		jit->lastPc = LAST_NONE;
+	}
 }
 
 // The console's fetch saving as compiled code counts it: open (or not) before the instruction at pc
@@ -597,6 +1020,7 @@ bool jitRun(struct Jit* jit) {
 	for (;;) {
 		jit->enters++;
 		int reason = backendEnter(jit, entry);
+		settleBus(jit);
 		if (reason == EXIT_LEAVE) {
 			return true;
 		}
@@ -611,12 +1035,15 @@ bool jitRun(struct Jit* jit) {
 		uint64_t flushes = jit->flushes;
 		struct Block* target = blockAt(jit, link->target);
 		if (!target) {
-			target = link->target < jit->io.ramTop ? compile(jit, link->target) : NULL;
+			target = unpark(jit, link->target);
+		}
+		if (!target) {
+			target = codeOk(jit, link->target, 1) ? compile(jit, link->target) : NULL;
 		}
 		if (!target) {
 			return true;
 		}
-		if (flushes == jit->flushes && link->from->valid) {
+		if (flushes == jit->flushes && link->from->valid && !link->from->parked) {
 			backendPatch(link->site, target->entry);
 			link->to = target;
 			link->nextIn = target->incoming;
@@ -640,6 +1067,7 @@ bool jitHelperDue(struct Jit* jit) {
 // and is counted on after it
 bool jitHelperStep(struct Jit* jit, uint32_t packed) {
 	struct M6502* c = jit->cpu;
+	settleBus(jit);
 	c->pc = (uint16_t) packed;
 	*jit->io.open = packed >> 16 & 1;
 	jit->steps++;
@@ -659,7 +1087,12 @@ bool jitHelperStep(struct Jit* jit, uint32_t packed) {
 // A write to RAM compiled code came from; packed has the address and, in bits 16-23, the byte.
 bool jitHelperWrite(struct Jit* jit, uint32_t packed, struct Block* block) {
 	uint16_t address = (uint16_t) packed;
-	jit->io.ram[address] = (uint8_t) (packed >> 16);
+	uintptr_t base = jit->mapped ? jit->wmap[address >> JIT_CHUNK_SHIFT] : (uintptr_t) jit->io.ram;
+	*(uint8_t*) (base + address) = (uint8_t) (packed >> 16);
+	if (jit->io.bus) {
+		*jit->io.bus = (uint8_t) (packed >> 16);
+		jit->lastPc = LAST_NONE;
+	}
 	if (jit->smc[address] < 255) {
 		jit->smc[address]++;
 	}
@@ -673,8 +1106,12 @@ bool jitHelperWrite(struct Jit* jit, uint32_t packed, struct Block* block) {
 uint32_t jitHelperIoRead(struct Jit* jit, uint32_t address, uint32_t before, int64_t t) {
 	uint64_t* ticks = jit->io.ticks;
 	*ticks = jit->deadline + (uint64_t) t + before;
+	if (jit->io.bus) {
+		*jit->io.bus = (uint8_t) (address >> 16);
+	}
 	uint8_t value = jit->io.read(jit->io.console, (uint16_t) address);
 	jit->deadline = *ticks - before - (uint32_t) jit->io.accessTicks;
+	jit->lastPc = LAST_NONE;
 	return value;
 }
 
@@ -683,6 +1120,7 @@ void jitHelperIoWrite(struct Jit* jit, uint32_t packed, uint32_t before, int64_t
 	*ticks = jit->deadline + (uint64_t) t + before;
 	jit->io.write(jit->io.console, (uint16_t) packed, (uint8_t) (packed >> 16));
 	jit->deadline = *ticks - before - (uint32_t) jit->io.accessTicks;
+	jit->lastPc = LAST_NONE;
 }
 
 // --- Setting up
@@ -693,6 +1131,7 @@ struct Jit* jitCreate(const struct JitConsole* console) {
 		return NULL;
 	}
 	jit->io = *console;
+	jit->lastPc = LAST_NONE;
 	jit->cpu = console->cpu;
 	jit->ticks = console->ticks;
 	jit->ram = console->ram;
@@ -722,6 +1161,7 @@ struct Jit* jitCreate(const struct JitConsole* console) {
 		return NULL;
 	}
 	jit->codeStart = jit->codeNext;
+	mapLows(jit);
 	jitFlush(jit);
 	jit->flushes = 0;
 	return jit;

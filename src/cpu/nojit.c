@@ -29,3 +29,6 @@ void jitFlush(struct Jit* jit) {
 
 void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
 }
+
+void jitMapChunk(struct Jit* jit, unsigned chunk, const uint8_t* read, uint8_t* write, bool code) {
+}
