@@ -36,7 +36,7 @@ write for each cycle, and that call first brings the rest of the machine up to t
 
 | Console | Master clock | CPU cycle | Video |
 |---|---|---|---|
-| 2600 | 3.579545 MHz colour clock | 3 clocks | TIA stepped every colour clock, 228 a line |
+| 2600 | 3.579545 MHz colour clock | 3 clocks | TIA per colour clock, 228 a line, run behind the CPU until something can see it, in stretches where it can |
 | 5200 | 1.789772 MHz machine cycle (2 colour clocks) | 1 cycle, unless ANTIC's DMA takes it (a per-cycle map of each line) | ANTIC and GTIA per colour clock, 114 cycles a line, drawn up to the beam before each GTIA write |
 | 7800 | 7.159090 MHz | 4 clocks (6 for TIA and RIOT) | MARIA: DMA per line stealing its measured cycles, 454 clocks a line |
 | Lynx | 16 MHz | 5 to 6 ticks by access kind, as measured (lynx-tests) | Mikey's timers drive the line and frame; Suzy's sprite engine holds the bus for its measured time |
@@ -54,7 +54,9 @@ heard at their own ticks whenever they are counted. Fast hears a channel that st
 ## The recompiler
 
 Balanced and Fast run a console's code compiled to the host's, a block at a time, with the same
-results as the interpreter, which Exact keeps. The Lynx uses it so far.
+results as the interpreter, which Exact keeps. Every console uses it; on the 2600, boards that watch
+the whole bus (DPC, DPC+, the Supercharger and the like) stay on the interpreter, and so does a game
+for a while after a frame in which it switched banks often.
 
 - An instruction's ticks come from the interpreter: `trace.c` runs it on a bus that only records,
   so compiled code counts each access as the interpreter makes it, the Lynx's cheaper fetches
