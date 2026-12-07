@@ -745,9 +745,10 @@ void pokeyFullCycle(struct Pokey* p) {
 		}
 		reloaded = 3;
 	}
+	uint8_t const still = p->fast ? lazyMask : 0;
 	// (High channels first, so a borrow a low one starts in the high one waits its three cycles)
 	for (int i = 3; i >= 0; i--) {
-		if (!p->borrow[i] || --p->borrow[i]) {
+		if (!p->borrow[i] || (still >> i & 1) || --p->borrow[i]) {
 			continue;
 		}
 		reloaded |= 1 << i;
@@ -792,7 +793,6 @@ void pokeyFullCycle(struct Pokey* p) {
 		}
 		reloaded |= 0x0C;
 	}
-	uint8_t const still = p->fast ? lazyMask : 0;
 	for (int i = 0; i < 4; i++) {
 		bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
 		bool fast = i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
