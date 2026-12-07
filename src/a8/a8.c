@@ -16,6 +16,7 @@
 // cycle WSYNC releases the CPU, so a display list interrupt's writes land on the line they would.
 
 enum { LINE_CYCLES = 114, WIDTH = A8_WIDTH, HEIGHT = A8_HEIGHT, FIRST_LINE = A8_FIRST_LINE, LEFT_CLOCK = 32, DMA_LINES = A8_DMA_LINES };
+enum { LINE_END_CLOCK = LEFT_CLOCK + WIDTH / 2 };
 
 // --- GTIA
 
@@ -103,6 +104,10 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	int y = a->antic.line - FIRST_LINE;
 	spritesTo(a, from);
 	uint32_t* out = y >= 0 && y < HEIGHT ? a->pixels + (size_t) y * WIDTH : NULL;
+	bool const kept = out && a->lineKept[y];
+	if (out) {
+		a->lineKept[y] = false;
+	}
 	bool fifth = g->prior & 0x10;
 	int mode = g->prior >> 6;
 	// Pseudo mode E: a high resolution line that began (cycle 16) in a GTIA mode stays low
@@ -144,7 +149,16 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 				int stop = nextStart(&starts, x, to);
 				if (out) {
 					uint32_t* o = out + (x - LEFT_CLOCK) * 2;
-					if (plain) {
+					if (plain && x == LEFT_CLOCK && stop == LINE_END_CLOCK) {
+						// A whole line with nothing on it stays as it was if it would be drawn the same
+						if (!kept || memcmp(a->lineRegs[y], pf->reg + x, WIDTH / 2)
+							|| memcmp(a->lineColours[y], pixel, sizeof(a->lineColours[y]))) {
+							a8FillClocks(o, pf->reg + x, pixel, stop - x);
+							memcpy(a->lineRegs[y], pf->reg + x, WIDTH / 2);
+							memcpy(a->lineColours[y], pixel, sizeof(a->lineColours[y]));
+						}
+						a->lineKept[y] = true;
+					} else if (plain) {
 						a8FillClocks(o, pf->reg + x, pixel, stop - x);
 					} else if (mode) {
 						const uint8_t* v = pf->value + x - (mode == 2);
@@ -894,8 +908,6 @@ static void lineStart(struct A8* a) {
 		a->phantom = 2;
 	}
 }
-
-enum { LINE_END_CLOCK = LEFT_CLOCK + WIDTH / 2 };
 
 // A line is drawn as the beam goes, so a register changed partway along shows from there (the CPU
 // runs on the cycles ANTIC leaves it, so its writes land where they do on the console). Off, a
@@ -2135,6 +2147,7 @@ static void power(struct A8* a) {
 	memset(&a->gtia, 0, sizeof(a->gtia));
 	a->pfKeyed = false;
 	a->pfBlank = false;
+	memset(a->lineKept, 0, sizeof(a->lineKept));
 	pokeyReset(&a->pokey);
 	a->antic.nmist = 0x1F;
 	a->cycle = 0;
@@ -2566,6 +2579,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->pokey.irqLater = 0;
 	a->pfKeyed = false;
 	a->pfBlank = false;
+	memset(a->lineKept, 0, sizeof(a->lineKept));
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);

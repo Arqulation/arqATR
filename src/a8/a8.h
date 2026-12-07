@@ -247,6 +247,11 @@ struct A8 {
 		uint8_t key[12], dma[116], name[116], chr[116];
 	} dmaLines[A8_DMA_LINES];
 	uint8_t dmaLineCount, dmaLineNext;
+	// Lines of the picture drawn whole with no player or missile on them, with the registers and
+	// colours they were drawn from
+	bool lineKept[A8_HEIGHT];
+	uint8_t lineRegs[A8_HEIGHT][A8_WIDTH / 2];
+	uint32_t lineColours[A8_HEIGHT][9];
 };
 
 enum { A8_XEX_NONE, A8_XEX_WAIT, A8_XEX_LOAD, A8_XEX_INIT, A8_XEX_DONE };
