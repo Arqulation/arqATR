@@ -27,6 +27,11 @@ static inline void cycle(struct A26* a) {
 		// WSYNC pulls RDY low until the line ends, and the CPU stops at its next read
 		a->wsync = false;
 		tiaCatchUp(a);
+		if (a->tia.hctr && a->tia.hctr % 3 == 0) {
+			int cycles = (TIA_LINE - a->tia.hctr) / 3;
+			riotClocks(&a->riot, (uint32_t) cycles);
+			tiaClocks(a, cycles * 3);
+		}
 		while (a->tia.hctr) {
 			riotClock(&a->riot);
 			tiaClocks(a, 3);
