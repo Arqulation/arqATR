@@ -475,6 +475,77 @@ static void describeInput(void) {
 #undef A52
 }
 
+// Disc Control on the 8-bit computers: the game's disk (image 0) or the save disk (1) in drive 1
+static bool diskOut;
+static unsigned diskIndex;
+
+static bool diskSetEject(bool out) {
+	diskOut = out;
+	return core->insertDisk(console, out ? -1 : (int) diskIndex);
+}
+
+static bool diskGetEject(void) {
+	return diskOut;
+}
+
+static unsigned diskGetIndex(void) {
+	return diskIndex;
+}
+
+static bool diskSetIndex(unsigned index) {
+	if (index > 1) {
+		return false;
+	}
+	diskIndex = index;
+	return diskOut || core->insertDisk(console, (int) index);
+}
+
+static unsigned diskCount(void) {
+	return 2;
+}
+
+static bool diskReplace(unsigned index, const struct retro_game_info* info) {
+	return false;
+}
+
+static bool diskAdd(void) {
+	return false;
+}
+
+static bool diskInitial(unsigned index, const char* path) {
+	return false;
+}
+
+static bool diskPath(unsigned index, char* path, size_t length) {
+	return false;
+}
+
+static bool diskLabel(unsigned index, char* label, size_t length) {
+	if (index > 1 || !length) {
+		return false;
+	}
+	snprintf(label, length, "%s", index ? "Save disk" : "Game disk");
+	return true;
+}
+
+static void offerDisks(void) {
+	diskOut = false;
+	diskIndex = 0;
+	if (!core->insertDisk || !core->insertDisk(console, 0)) {
+		return;
+	}
+	unsigned version = 0;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1) {
+		struct retro_disk_control_ext_callback ext = { diskSetEject, diskGetEject, diskGetIndex, diskSetIndex, diskCount,
+			diskReplace, diskAdd, diskInitial, diskPath, diskLabel };
+		environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &ext);
+	} else {
+		struct retro_disk_control_callback basic = { diskSetEject, diskGetEject, diskGetIndex, diskSetIndex, diskCount,
+			diskReplace, diskAdd };
+		environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &basic);
+	}
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	if (!game || !game->data || !game->size) {
 		return false;
@@ -522,6 +593,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	describeMemory();
 	cheatCount = 0;
 	plugPorts();
+	offerDisks();
 	return true;
 }
 
@@ -776,6 +848,10 @@ void retro_run(void) {
 	}
 	applyCheats();
 	core->run(console, &in);
+	const char* notice = core->notice ? core->notice(console) : NULL;
+	if (notice) {
+		message(notice);
+	}
 
 	// A 2600 game settles its frame rate and height after a few frames, and a Lynx game sets its own
 	struct AtrVideo v;

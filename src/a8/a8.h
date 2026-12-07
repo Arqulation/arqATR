@@ -90,6 +90,8 @@ struct A8Disk {
 	uint32_t size, dataOffset;
 	uint16_t sectorSize, sectors;
 	bool atx;
+	// Write-protected (the game's own disk), and whether it is the save disk
+	bool locked, save;
 	// ATX: for each of 40 tracks, its sectors' numbers and where to find them
 	struct A8Track {
 		uint8_t count;
@@ -108,6 +110,9 @@ struct A8Sio {
 	uint8_t reply[260];
 	uint16_t replyCount, replySent;
 	uint64_t nextByte;
+	// When the last byte the computer sent has gone out of POKEY (it is handed over as it is
+	// written, up to two bytes before)
+	uint64_t sentBy;
 	// The operation's time, between the acknowledgment and the result
 	uint32_t operation;
 	// A write's data frame still to come: how many bytes, and the sector it goes to
@@ -240,6 +245,10 @@ struct A8 {
 	bool jitOpen;
 	// The picture, which each frame draws again
 	uint32_t pixels[A8_WIDTH * A8_HEIGHT];
+	// The disk in no drive (the game's while the save disk is in drive 1), and a message for the
+	// player not yet shown
+	struct A8Disk shelf;
+	const char* notice;
 	// What the map mode playfield was last made from: the lines of a row make the same one
 	uint8_t pfKey[52];
 	bool pfKeyed, pfBlank;
@@ -264,6 +273,8 @@ static inline uint64_t a8Now(const struct A8* a) {
 // sio.c: disk images and the drives on the serial bus
 bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error, size_t errorSize);
 void a8DiskFree(struct A8Disk* d);
+// A blank single density disk formatted by DOS 2, to save games on
+bool a8SaveDisk(struct A8Disk* d);
 // A DOS 2 directory on the disk: sector 360's VTOC and a used entry at sector 361
 bool a8DiskHasDos(const struct A8Disk* d);
 // A byte the computer sent (SEROUT), and the command line going low or high (PBCTL's CB2)

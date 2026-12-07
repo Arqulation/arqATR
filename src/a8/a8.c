@@ -2287,6 +2287,8 @@ static void xexStep(struct A8* a) {
 }
 
 // A computer with a cartridge or a disk in drive 1
+static void destroy(void* console);
+
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
 	bool old = machine && !strcmp(machine, "800");
@@ -2385,6 +2387,11 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 		fprintf(stderr, "%s, %s, cartridge kind %d, disk %s, BASIC %s\n", a->xl ? (a->xe ? "130XE" : "800XL") : "800",
 			a->pal ? "PAL" : "NTSC", a->cartKind, disk ? "in drive 1" : "none", a->basicOn ? "on" : "off");
 	}
+	// A blank disk in drive 2 for saves: the game's own disk is write-protected
+	if (!a8SaveDisk(&a->disk[1])) {
+		destroy(a);
+		return NULL;
+	}
 	return a;
 }
 
@@ -2461,6 +2468,7 @@ static void destroy(void* console) {
 	for (int i = 0; i < 4; i++) {
 		a8DiskFree(&a->disk[i]);
 	}
+	a8DiskFree(&a->shelf);
 	free(a->xex);
 	free(a->tape);
 	jitDestroy(a->jit);
@@ -2591,8 +2599,47 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	return true;
 }
 
+// The game's disk (0) or the save disk (1) in drive 1, or neither (-1); the save disk is in drive 2
+// unless it is in drive 1
+static bool insertDisk(void* console, int which) {
+	struct A8* a = console;
+	struct A8Disk game = { 0 }, save = { 0 };
+	struct A8Disk* places[3] = { &a->disk[0], &a->disk[1], &a->shelf };
+	for (int i = 0; i < 3; i++) {
+		if (places[i]->image) {
+			*(places[i]->save ? &save : &game) = *places[i];
+		}
+		memset(places[i], 0, sizeof(*places[i]));
+	}
+	if (which == 1) {
+		a->disk[0] = save;
+		a->shelf = game;
+	} else {
+		a->disk[1] = save;
+		*(which == 0 ? &a->disk[0] : &a->shelf) = game;
+	}
+	return game.image != NULL;
+}
+
+static const char* notice(void* console) {
+	struct A8* a = console;
+	const char* text = a->notice;
+	a->notice = NULL;
+	return text;
+}
+
 static uint8_t* memory(void* console, enum AtrMemory which, size_t* size) {
 	struct A8* a = console;
+	if (which == ATR_MEMORY_SAVE && a->computer) {
+		struct A8Disk* places[3] = { &a->disk[0], &a->disk[1], &a->shelf };
+		for (int i = 0; i < 3; i++) {
+			if (places[i]->save) {
+				*size = places[i]->size;
+				return places[i]->image;
+			}
+		}
+		return NULL;
+	}
 	if (which != ATR_MEMORY_RAM) {
 		return NULL;
 	}
@@ -2609,5 +2656,5 @@ const struct AtrCore a52Core = {
 const struct AtrCore a8Core = {
 	.system = ATR_800, .name = "Atari 8-bit computer", .create = createComputer, .destroy = destroy,
 	.reset = reset, .run = run, .video = video, .audio = audio, .fps = fps, .stateSize = stateSize,
-	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory,
+	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory, .insertDisk = insertDisk, .notice = notice,
 };

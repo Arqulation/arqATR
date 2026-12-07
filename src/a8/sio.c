@@ -86,6 +86,34 @@ static bool loadAtx(struct A8Disk* d, char* error, size_t errorSize) {
 	return true;
 }
 
+// What the player is told when the game's disk refuses a write
+static const char PROTECTED[] = "The game disk is write-protected: save to drive 2, or put the save disk in drive 1 (Disc Control)";
+
+bool a8SaveDisk(struct A8Disk* d) {
+	enum { SECTORS = 720 };
+	memset(d, 0, sizeof(*d));
+	d->image = calloc(SECTORS, 128);
+	if (!d->image) {
+		return false;
+	}
+	d->size = SECTORS * 128;
+	d->sectorSize = 128;
+	d->sectors = SECTORS;
+	d->save = true;
+	// The VTOC (sector 360): DOS 2, 707 sectors and all free, a bit each from sector 0 (1: free);
+	// the boot sectors, the VTOC and the directory (361-368, empty) in use
+	uint8_t* vtoc = d->image + 359 * 128;
+	vtoc[0] = 2;
+	vtoc[1] = vtoc[3] = 707 & 0xFF;
+	vtoc[2] = vtoc[4] = 707 >> 8;
+	for (unsigned sector = 4; sector < SECTORS; sector++) {
+		if (sector < 360 || sector > 368) {
+			vtoc[10 + sector / 8] |= (uint8_t) (0x80 >> (sector & 7));
+		}
+	}
+	return true;
+}
+
 bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error, size_t errorSize) {
 	memset(d, 0, sizeof(*d));
 	d->image = malloc(size);
@@ -94,6 +122,7 @@ bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error,
 	}
 	memcpy(d->image, data, size);
 	d->size = (uint32_t) size;
+	d->locked = true;
 	if (size >= 16 && !memcmp(data, "AT8X", 4)) {
 		return loadAtx(d, error, errorSize);
 	}
@@ -289,7 +318,7 @@ static void command(struct A8* a) {
 	}
 	case 0x53:
 		// Status: the drive's, the controller's (inverted), the format timeout
-		data[0] = s->driveStatus | (d->atx ? 0x08 : 0) | (d->sectorSize == 256 ? 0x20 : 0);
+		data[0] = s->driveStatus | (d->locked ? 0x08 : 0) | (d->sectorSize == 256 ? 0x20 : 0);
 		data[1] = (uint8_t) ~s->fdcStatus;
 		data[2] = 0xE0;
 		data[3] = 0;
@@ -299,7 +328,7 @@ static void command(struct A8* a) {
 	case 0x57: {
 		// Write a sector: the data frame comes next
 		unsigned length = sector <= 3 ? 128 : d->sectorSize;
-		if (d->atx || sector < 1 || sector > d->sectors) {
+		if (sector < 1 || sector > d->sectors) {
 			s->driveStatus = 0x14;
 			answer(a, 'N');
 			return;
@@ -312,11 +341,13 @@ static void command(struct A8* a) {
 	}
 	case 0x21:
 		// Format: every sector cleared, and a sector of $FF back for the bad-sector list
-		if (!d->atx) {
+		if (d->locked) {
+			a->notice = PROTECTED;
+		} else {
 			memset(d->image + d->dataOffset, 0, d->size - d->dataOffset);
 		}
 		memset(data, 0xFF, sizeof(data));
-		reply(a, d->atx ? 'E' : 'C', 2 * ROTATION, data, d->sectorSize);
+		reply(a, d->locked ? 'E' : 'C', 2 * ROTATION, data, d->sectorSize);
 		break;
 	default:
 		// Commands an 810 doesn't know
@@ -344,6 +375,8 @@ void a8SioCommandLine(struct A8* a, bool asserted) {
 
 void a8SioSend(struct A8* a, uint8_t byte) {
 	struct A8Sio* s = &a->sio;
+	uint64_t now = a8Now(a);
+	s->sentBy = (s->sentBy > now ? s->sentBy : now) + BYTE_CYCLES;
 	if (getenv("ATR_SIO")) {
 		fprintf(stderr, "  out %02X cmd %d\n", byte, s->command);
 	}
@@ -365,12 +398,18 @@ void a8SioSend(struct A8* a, uint8_t byte) {
 	struct A8Disk* d = &a->disk[s->drive];
 	unsigned length;
 	uint8_t* p = (uint8_t*) sectorAt(d, s->writeSector, &length);
-	bool good = p && checksum(s->writeData, length) == s->writeData[length];
+	bool good = p && checksum(s->writeData, length) == s->writeData[length] && !d->locked;
 	if (good) {
 		memcpy(p, s->writeData, length);
 	}
+	if (d->locked) {
+		// The drive takes the data, then finds the disk write-protected
+		a->notice = PROTECTED;
+	}
 	s->driveStatus = good ? 0x10 : 0x14;
 	reply(a, good ? 'C' : 'E', COMPLETE_DELAY, NULL, 0);
+	// The acknowledgment follows the frame's last bit, not its last byte's handing over
+	s->nextByte = s->sentBy + ACK_DELAY;
 }
 
 // The serial input line as the drive drives it (mark true), and whether a byte is under way on it:

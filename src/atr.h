@@ -96,6 +96,11 @@ struct AtrCore {
 	// Plugs a controller into a port, or with -1 the one the game wants; NULL when a console has
 	// only its own
 	void (*plug)(void* console, int port, int device);
+	// The 8-bit computers' drive 1: the game's disk (0), the save disk (1) or none (-1) put in it.
+	// Returns whether the game came on a disk; NULL for consoles without one
+	bool (*insertDisk)(void* console, int which);
+	// A message for the player, once (NULL: none now)
+	const char* (*notice)(void* console);
 };
 
 extern const struct AtrCore a26Core, a52Core, a78Core, lynxCore, a8Core;

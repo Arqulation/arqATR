@@ -41,8 +41,10 @@ static double monotonicSeconds(void) {
 //   --ppm-range <a> <b> <prefix>   every frame from the ath to the bth
 //   --wav <file>                   the sound
 //   --hash-every <n>               a line with the frame's hash every n frames
-//   --input <file>                 lines of "frame port buttons x y", "frame console bits" or
-//                                  "frame key code" (hex), each holding from that frame on
+//   --input <file>                 lines of "frame port buttons x y", "frame console bits",
+//                                  "frame key code" (hex), each holding from that frame on, or
+//                                  "frame disk n": the game's disk (0), the save disk (1) or none
+//                                  (FF) put in drive 1
 //   --dump <file>                  the console's RAM after the last frame
 //   --state-check                  saves and reloads a state every frame; the hashes must not change
 //   --runahead                     runs each frame, takes it back with a state and runs it again, as
@@ -244,7 +246,7 @@ int main(int argc, char** argv) {
 			if (n < 3 || line[0] == '#') {
 				continue;
 			}
-			e.port = !strcmp(who, "console") ? -1 : !strcmp(who, "key") ? -2 : atoi(who);
+			e.port = !strcmp(who, "console") ? -1 : !strcmp(who, "key") ? -2 : !strcmp(who, "disk") ? -3 : atoi(who);
 			e.buttons = bits;
 			events = realloc(events, (eventCount + 1) * sizeof(*events));
 			events[eventCount++] = e;
@@ -275,7 +277,11 @@ int main(int argc, char** argv) {
 			if (events[i].frame != frame) {
 				continue;
 			}
-			if (events[i].port == -2) {
+			if (events[i].port == -3) {
+				if (core->insertDisk) {
+					core->insertDisk(console, events[i].buttons == 0xFF ? -1 : (int) events[i].buttons);
+				}
+			} else if (events[i].port == -2) {
 				input.key = (uint16_t) events[i].buttons;
 			} else if (events[i].port < 0) {
 				input.console = events[i].buttons;
@@ -299,6 +305,10 @@ int main(int argc, char** argv) {
 			}
 		}
 		core->run(console, &input);
+		const char* notice = core->notice ? core->notice(console) : NULL;
+		if (notice) {
+			fprintf(stderr, "frame %ld: %s\n", frame + 1, notice);
+		}
 		if (hostStats && core->fps) {
 			double frameRate = core->fps(console);
 			if (frameRate > 0) {
