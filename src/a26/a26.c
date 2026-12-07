@@ -39,14 +39,19 @@ static inline void hold(struct A26* a) {
 	a->wsync = false;
 	tiaCatchUp(a);
 	a->dpcHold = true;
+	uint32_t held = 0;
 	if (a->tia.hctr && a->tia.hctr % 3 == 0) {
-		int cycles = (TIA_LINE - a->tia.hctr) / 3;
-		riotClocks(&a->riot, (uint32_t) cycles);
-		tiaClocks(a, cycles * 3);
+		held = (uint32_t) (TIA_LINE - a->tia.hctr) / 3;
+		riotClocks(&a->riot, held);
+		tiaClocks(a, (int) held * 3);
 	}
 	while (a->tia.hctr) {
 		riotClock(&a->riot);
 		tiaClocks(a, 3);
+		held++;
+	}
+	if (a->cart.scheme == A26_SCHEME_CDF) {
+		a->cart.cdfCycles += held;
 	}
 	a->dpcHold = false;
 }

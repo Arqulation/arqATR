@@ -115,10 +115,11 @@ struct A26Cart {
 	uint16_t arLastAddress;
 	bool arWriteEnable, arPower;
 	uint8_t arLoad;
-	// DPC+ (Harmony): its 8K of RAM (the driver's, then 4K of display data and the frequency
-	// table), the fractional fetchers, the random numbers, the three music voices, CALLFUNCTION's
-	// parameters and fast fetch
-	uint8_t dpcpRam[8192];
+	// The Harmony's RAM, for DPC+ and CDF: the driver's 2K or 3K, then the display data
+	uint8_t harmonyRam[32768];
+	// DPC+: its 8K of RAM (the driver's, then 4K of display data and the frequency table), the
+	// fractional fetchers, the random numbers, the three music voices, CALLFUNCTION's parameters
+	// and fast fetch
 	uint32_t dpcpFrac[8];
 	uint8_t dpcpFracInc[8];
 	uint32_t dpcpRandom;
@@ -127,6 +128,18 @@ struct A26Cart {
 	uint8_t dpcpParam[8], dpcpParamCount;
 	bool dpcpFastFetch, dpcpLdaImmediate;
 	uint32_t dpcpCycles, dpcpOsc;
+	// CDF: which kind, where its driver keeps the data streams, the mode, the JMP and LDA #
+	// operands it is answering for, and the three music voices
+	uint8_t cdfKind, cdfAmplitude, cdfJumpMask;
+	uint16_t cdfStreams, cdfIncrements, cdfWaves, cdfFetcherOffset;
+	bool cdfLdx, cdfLdy;
+	uint8_t cdfMode, cdfJumps, cdfJumpStream;
+	uint16_t cdfJumpOperand, cdfFetchOperand;
+	uint32_t cdfFetchArmed;
+	uint32_t cdfMusic[3], cdfNote[3];
+	uint8_t cdfWaveSize[3];
+	// The CPU's cycles (WSYNC holds included), and the music's clock last caught up to them
+	uint32_t cdfCycles, cdfAudioAt, cdfOsc;
 };
 
 struct A26 {
@@ -201,7 +214,7 @@ enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port
 
 // cart.c
 // The board whose music the TIA samples
-enum { A26_SCHEME_DPC = 19 };
+enum { A26_SCHEME_DPC = 19, A26_SCHEME_CDF = 25 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
 void a26CartReset(struct A26* a);
 // Every bus access passes the cartridge; a read gives ROM or RAM when the cartridge answers

@@ -28,6 +28,9 @@ static const uint8_t* where(struct Thumb* t, uint32_t address, unsigned size, bo
 		return t->rom + address;
 	}
 	if (address >= RAM_BASE && address - RAM_BASE + size <= t->ramSize) {
+		if (write && t->guarded && t->guarded(t, address - RAM_BASE)) {
+			return NULL;
+		}
 		return t->ram + (address - RAM_BASE);
 	}
 	// The LPC2103's peripherals (timers, the memory accelerator) read as zero here
@@ -214,6 +217,10 @@ static bool step(struct Thumb* t) {
 			default:
 				if (!(b & 1)) {
 					// To ARM code: the end of the call if it is the way back
+					if (b != t->exit && t->armRoutine && t->armRoutine(t, at)) {
+						r[15] = r[14] & ~1u;
+						return true;
+					}
 					r[15] = b;
 					return b == t->exit ? true : fault(t, "BX to ARM code", b);
 				}
@@ -383,10 +390,6 @@ bool thumbCall(struct Thumb* t, uint32_t start, uint32_t lr, uint32_t sp, uint64
 	lr &= ~1u;
 	t->exit = lr;
 	for (uint64_t i = 0; i < limit; i++) {
-		if (t->r[15] == lr) {
-			t->instructions += i;
-			return true;
-		}
 		if (!step(t)) {
 			t->instructions += i;
 			return false;

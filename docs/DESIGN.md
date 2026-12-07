@@ -55,7 +55,8 @@ heard at their own ticks whenever they are counted. Fast hears a channel that st
 
 Balanced and Fast run a console's code compiled to the host's, a block at a time, with the same
 results as the interpreter, which Exact keeps. Every console uses it. On the 2600 it runs every
-cartridge board but DPC+, whose fast fetch turns any `LDA #` into a register read. Board addresses
+cartridge board but DPC+ and CDF, whose fast fetch turns any `LDA #` into a register read (and
+CDF's fast jump any `JMP $0000` into a jump to a stream's address). Board addresses
 that do more than give a byte (hotspots, RAM write ports, the bus a board watches) are left to the
 console, and so is code where the board waits on the next access (the Supercharger's write, FE's
 stack watch). A game goes back to the interpreter for a while after a frame that ran mostly there

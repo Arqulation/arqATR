@@ -15,13 +15,14 @@
 
 enum {
 	B_2K, B_4K, B_F8, B_F6, B_F4, B_FA, B_FA2, B_E0, B_E7, B_FE, B_3F, B_3E, B_UA, B_0840, B_CV, B_F0, B_EF, B_DF,
-	B_BF, B_DPC, B_AR, B_32IN1, B_SB, B_X07, B_DPCP, B_COUNT
+	B_BF, B_DPC, B_AR, B_32IN1, B_SB, B_X07, B_DPCP, B_CDF, B_COUNT
 };
 _Static_assert((int) B_DPC == (int) A26_SCHEME_DPC, "the DPC's scheme number");
+_Static_assert((int) B_CDF == (int) A26_SCHEME_CDF, "CDF's scheme number");
 
 static const char* const names[B_COUNT] = {
 	"2K", "4K", "F8", "F6", "F4", "FA", "FA2", "E0", "E7", "FE", "3F", "3E", "UA", "0840", "CV", "F0", "EF", "DF",
-	"BF", "DPC", "AR", "32-in-1", "SB", "X07", "DPC+"
+	"BF", "DPC", "AR", "32-in-1", "SB", "X07", "DPC+", "CDF"
 };
 
 const char* a26CartName(const struct A26* a) {
@@ -102,6 +103,11 @@ static bool isSB(const uint8_t* rom, size_t size) {
 }
 
 static int detect(const uint8_t* rom, size_t size) {
+	// CDF's ARM driver names itself three times, CDFJ+'s once
+	if ((size == 32768 || size == 65536 || size == 131072 || size == 262144 || size == 524288)
+		&& (HAS(rom, size, 'C', 'D', 'F') >= 3 || HAS(rom, size, 'P', 'L', 'U', 'S', 'C', 'D', 'F', 'J'))) {
+		return B_CDF;
+	}
 	// DPC+'s ARM driver names itself twice in its first 3K
 	if (size == 32768 && HAS(rom, 3072, 'D', 'P', 'C', '+') >= 2) {
 		return B_DPCP;
@@ -232,6 +238,312 @@ static void setBank(struct A26Cart* c, unsigned bank) {
 	}
 }
 
+// --- CDF (CDF, CDFJ and CDFJ+): data streams, fast jumps and three music voices kept in the
+// Harmony's RAM by its ARM driver, after Stella's CartCDF
+
+enum { CDF0, CDF1, CDFJ, CDFJ_PLUS };
+enum { CDF_DISPLAY = 32768 - 2048, CDF_COMM = 0x20, CDF_JUMPS = 0x21 };
+
+static uint32_t word(const uint8_t* p) {
+	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t) p[3] << 24;
+}
+
+static void setWord(uint8_t* p, uint32_t v) {
+	p[0] = (uint8_t) v;
+	p[1] = (uint8_t) (v >> 8);
+	p[2] = (uint8_t) (v >> 16);
+	p[3] = (uint8_t) (v >> 24);
+}
+
+// Which driver it is, by the names in its first 2K, and where that one keeps its streams
+static void cdfSetup(struct A26Cart* c) {
+	const uint8_t* rom = c->rom;
+	for (uint32_t i = 0; i < 2048; i += 4) {
+		if (word(rom + i) == 0x53554C50 && word(rom + i + 4) == 0x4A464443 && word(rom + i + 8) == 1) {
+			c->cdfKind = CDFJ_PLUS;
+			break;
+		}
+	}
+	if (c->cdfKind == CDFJ_PLUS) {
+		for (uint32_t i = 0; i < 2048; i += 4) {
+			uint32_t v = word(rom + i);
+			c->cdfLdx |= v == 0x135200A2;
+			c->cdfLdy |= v == 0x135200A0;
+			if ((v & 0xFFFFFF00) == 0xE2422000) {
+				c->cdfFetcherOffset = (uint16_t) i;
+			}
+		}
+	} else {
+		uint8_t version = 0;
+		for (uint32_t i = 0; i < 2048; i += 4) {
+			if (!memcmp(rom + i, "CDF", 3) && !memcmp(rom + i + 4, "CDF", 3) && !memcmp(rom + i + 8, "CDF", 3)) {
+				version = rom[i + 3];
+				break;
+			}
+		}
+		c->cdfKind = version == 0x4A ? CDFJ : version ? CDF1 : CDF0;
+	}
+	switch (c->cdfKind) {
+	case CDF0:
+		c->cdfAmplitude = 0x22;
+		c->cdfJumpMask = 0xFF;
+		c->cdfStreams = 0x6E0;
+		c->cdfIncrements = 0x768;
+		c->cdfWaves = 0x7F0;
+		break;
+	case CDF1:
+		c->cdfAmplitude = 0x22;
+		c->cdfJumpMask = 0xFF;
+		c->cdfStreams = 0xA0;
+		c->cdfIncrements = 0x128;
+		c->cdfWaves = 0x1B0;
+		break;
+	default:
+		c->cdfAmplitude = 0x23;
+		c->cdfJumpMask = 0xFE;
+		c->cdfStreams = 0x98;
+		c->cdfIncrements = 0x124;
+		c->cdfWaves = 0x1B0;
+	}
+}
+
+// Seven 4K banks after the driver (and, but for CDFJ+, 2K of the game's ARM code)
+static void cdfBank(struct A26Cart* c, unsigned bank) {
+	uint32_t base = c->cdfKind == CDFJ_PLUS ? 2048 : 4096;
+	c->bank = bank % 7;
+	for (int i = 0; i < 4; i++) {
+		c->slice[i] = base + c->bank * 4096 + i * 1024;
+	}
+}
+
+static void cdfReset(struct A26Cart* c) {
+	memcpy(c->harmonyRam, c->rom, 2048);
+	memset(c->harmonyRam + 2048, 0, CDF_DISPLAY);
+	cdfBank(c, c->cdfKind == CDFJ_PLUS ? 0 : 6);
+	c->cdfMode = 0xFF;
+	c->cdfJumps = c->cdfJumpStream = 0;
+	c->cdfJumpOperand = 0;
+	c->cdfFetchOperand = 0xFFFF;
+	memset(c->cdfMusic, 0, sizeof(c->cdfMusic));
+	memset(c->cdfNote, 0, sizeof(c->cdfNote));
+	memset(c->cdfWaveSize, 27, sizeof(c->cdfWaveSize));
+	c->cdfAudioAt = c->cdfCycles;
+	c->cdfOsc = 0;
+}
+
+// A stream's next byte from the display data, its pointer moved on by its increment
+static uint8_t cdfStream(struct A26Cart* c, unsigned stream, uint32_t increment) {
+	uint8_t* pointerAt = c->harmonyRam + c->cdfStreams + stream * 4;
+	uint32_t pointer = word(pointerAt);
+	uint8_t v;
+	if (c->cdfKind == CDFJ_PLUS) {
+		uint32_t i = pointer >> 16;
+		v = i < CDF_DISPLAY ? c->harmonyRam[2048 + i] : 0;
+		pointer += increment << 8;
+	} else {
+		v = c->harmonyRam[2048 + (pointer >> 20)];
+		pointer += increment << 12;
+	}
+	setWord(pointerAt, pointer);
+	return v;
+}
+
+// The music voices step at the board's 20 kHz, counted from the 6507's cycles (three times the
+// clock rate, to keep it whole)
+static void cdfMusicCatchUp(struct A26* a) {
+	struct A26Cart* c = &a->cart;
+	uint64_t rate = a->pal ? 3546894 : 3579575;
+	uint64_t osc = (uint64_t) (c->cdfCycles - c->cdfAudioAt) * 60000 + c->cdfOsc;
+	uint32_t clocks = (uint32_t) (osc / rate);
+	c->cdfOsc = (uint32_t) (osc % rate);
+	c->cdfAudioAt = c->cdfCycles;
+	for (int i = 0; i < 3; i++) {
+		c->cdfMusic[i] += c->cdfNote[i] * clocks;
+	}
+}
+
+static uint8_t cdfAmplitude(struct A26* a) {
+	struct A26Cart* c = &a->cart;
+	bool plus = c->cdfKind == CDFJ_PLUS;
+	cdfMusicCatchUp(a);
+	if (!(c->cdfMode & 0xF0)) {
+		// Digital: a 4-bit sample, two to the byte, from ROM or RAM
+		uint32_t at = word(c->harmonyRam + c->cdfWaves) + (c->cdfMusic[0] >> (plus ? 13 : 21));
+		uint8_t v = 0;
+		if (at < c->size) {
+			v = c->rom[at];
+		} else if (at >= 0x40000000 && at < 0x40008000) {
+			v = c->harmonyRam[at - 0x40000000];
+		}
+		if (!(c->cdfMusic[0] & 1u << (plus ? 12 : 20))) {
+			v >>= 4;
+		}
+		return v & 0x0F;
+	}
+	// The three voices' waveforms summed at their positions
+	uint8_t v = 0;
+	for (int i = 0; i < 3; i++) {
+		uint32_t wave = word(c->harmonyRam + c->cdfWaves + i * 4) - (0x40000000 + 2048);
+		if (!plus && wave >= 4096) {
+			wave &= 4095;
+		} else if (plus && wave >= CDF_DISPLAY) {
+			wave = 0;
+		}
+		unsigned shift = c->cdfWaveSize[i] < 31 ? c->cdfWaveSize[i] : 31;
+		v += c->harmonyRam[2048 + ((uint64_t) wave + (c->cdfMusic[i] >> shift)) % CDF_DISPLAY];
+	}
+	return v;
+}
+
+// The driver's ARM routines the game's code calls through: set a voice's note, restart its wave,
+// read where it is, and set its wave's size
+static bool cdfArmRoutine(struct Thumb* t, uint32_t from) {
+	struct A26Cart* c = t->board;
+	uint32_t first = c->cdfKind == CDF0 ? 0x6E2 : 0x752;
+	if (from < first || from > first + 12 || (from - first) & 3) {
+		return false;
+	}
+	uint32_t voice = t->r[2];
+	switch ((from - first) / 4) {
+	case 0:
+		if (voice < 3) {
+			c->cdfNote[voice] = t->r[3];
+		}
+		break;
+	case 1:
+		if (voice < 3) {
+			c->cdfMusic[voice] = 0;
+		}
+		break;
+	case 2:
+		t->r[2] = voice < 3 ? c->cdfMusic[voice] : 0;
+		break;
+	default:
+		if (voice < 3) {
+			c->cdfWaveSize[voice] = (uint8_t) t->r[3];
+		}
+	}
+	return true;
+}
+
+// The driver's RAM, but for the streams' pointers and increments it shares with the game's code
+static bool cdfGuarded(const struct Thumb* t, uint32_t offset) {
+	const struct A26Cart* c = t->board;
+	if (offset <= 0x28 || offset >= 0x800) {
+		return false;
+	}
+	switch (c->cdfKind) {
+	case CDF0:
+		return offset < 0x6E0;
+	case CDF1:
+		return offset < 0xA0 || offset >= 0xA0 + 284;
+	case CDFJ:
+		return offset < 0x98 || offset >= 0x98 + 292;
+	default:
+		return (offset < 0x98 || offset >= 0x98 + 292) && offset != 0x3E0;
+	}
+}
+
+// The game's C: CDF's at $808 with its stack at the top of 8K, CDFJ+'s where its header says
+static void cdfCall(struct A26Cart* c) {
+	struct Thumb t = {
+		.rom = c->rom, .romSize = c->size, .ram = c->harmonyRam,
+		.ramSize = c->size >= 262144 ? 32768 : c->size >= 65536 ? 16384 : 8192,
+		.armRoutine = cdfArmRoutine, .guarded = cdfGuarded, .board = c
+	};
+	uint32_t start = 0x808, lr = 0x800, sp = 0x40001FFC;
+	if (c->cdfKind == CDFJ_PLUS) {
+		start = lr = word(c->rom + 0x17F8) & ~1u;
+		sp = word(c->rom + 0x17F4);
+	}
+	if (!thumbCall(&t, start, lr, sp, 20000000) && getenv("ATR_DEBUG")) {
+		fprintf(stderr, "CDF ARM: %s at %08X\n", t.fault ? t.fault : "?", t.faultAddress);
+	}
+}
+
+static uint8_t cdfRead(struct A26* a, uint16_t at) {
+	struct A26Cart* c = &a->cart;
+	uint32_t offset = c->slice[at >> 10] + (at & 0x3FF);
+	uint8_t byte = c->rom[offset];
+	// The two operand bytes of a fast jump come from a stream
+	if (c->cdfJumps && c->cdfJumpOperand == at) {
+		c->cdfJumps--;
+		c->cdfJumpOperand++;
+		return cdfStream(c, c->cdfJumpStream, 0x100);
+	}
+	bool fast = !(c->cdfMode & 0x0F);
+	uint8_t next = offset + 1 < c->size ? c->rom[offset + 1] : 0;
+	uint8_t after = offset + 2 < c->size ? c->rom[offset + 2] : 0;
+	if (fast && byte == 0x4C && !(next & c->cdfJumpMask) && !after) {
+		c->cdfJumps = 2;
+		c->cdfJumpOperand = at + 1;
+		c->cdfJumpStream = (uint8_t) (next + CDF_JUMPS);
+		return byte;
+	}
+	c->cdfJumpOperand = 0;
+	// Fast fetch: the operand of an LDA # (or LDX #, LDY #) just read that names a stream is
+	// that stream's next byte
+	if (fast && c->cdfFetchOperand == at && c->cdfCycles == c->cdfFetchArmed + 1) {
+		unsigned first = c->cdfFetcherOffset ? c->harmonyRam[c->cdfFetcherOffset] : 0;
+		if (byte >= first && byte <= first + c->cdfAmplitude) {
+			c->cdfFetchOperand = 0xFFFF;
+			unsigned stream = byte - first;
+			if (stream == c->cdfAmplitude) {
+				return cdfAmplitude(a);
+			}
+			return cdfStream(c, stream, (uint16_t) word(c->harmonyRam + c->cdfIncrements + stream * 4));
+		}
+	}
+	c->cdfFetchOperand = 0xFFFF;
+	if (at >= 0xFF4 && at <= 0xFFB) {
+		cdfBank(c, c->cdfKind == CDFJ_PLUS ? at - 0xFF4 : at - 0xFF5 + 7);
+	}
+	if (fast && (byte == 0xA9 || (c->cdfLdx && byte == 0xA2) || (c->cdfLdy && byte == 0xA0))) {
+		c->cdfFetchOperand = at + 1;
+		c->cdfFetchArmed = c->cdfCycles;
+	}
+	return byte;
+}
+
+static void cdfWrite(struct A26Cart* c, uint16_t at, uint8_t value) {
+	uint8_t* comm = c->harmonyRam + c->cdfStreams + CDF_COMM * 4;
+	uint32_t pointer = word(comm);
+	switch (at) {
+	case 0xFF0:
+		// Into the display data through the communication stream
+		if (c->cdfKind == CDFJ_PLUS) {
+			if (pointer >> 16 < CDF_DISPLAY) {
+				c->harmonyRam[2048 + (pointer >> 16)] = value;
+			}
+			pointer += 0x10000;
+		} else {
+			c->harmonyRam[2048 + (pointer >> 20)] = value;
+			pointer += 0x100000;
+		}
+		setWord(comm, pointer);
+		break;
+	case 0xFF1:
+		// Its pointer, a byte at a time
+		pointer <<= 8;
+		pointer = c->cdfKind == CDFJ_PLUS ? (pointer & 0xFF000000) | (uint32_t) value << 16
+			: (pointer & 0xF0000000) | (uint32_t) value << 20;
+		setWord(comm, pointer);
+		break;
+	case 0xFF2:
+		c->cdfMode = value;
+		break;
+	case 0xFF3:
+		if (value >= 254) {
+			cdfCall(c);
+		}
+		break;
+	default:
+		if (at >= 0xFF4 && at <= 0xFFB) {
+			cdfBank(c, c->cdfKind == CDFJ_PLUS ? at - 0xFF4 : at - 0xFF5 + 7);
+		}
+	}
+}
+
 void a26CartReset(struct A26* a) {
 	struct A26Cart* c = &a->cart;
 	uint32_t last = c->size >= 4096 ? c->size - 4096 : 0;
@@ -300,8 +612,8 @@ void a26CartReset(struct A26* a) {
 			c->slice[i] = 3072 + 5 * 4096 + i * 1024;
 		}
 		c->bank = 5;
-		memset(c->dpcpRam, 0, sizeof(c->dpcpRam));
-		memcpy(c->dpcpRam + 3072, c->rom + 3072 + 24576, 5120);
+		memset(c->harmonyRam, 0, sizeof(c->harmonyRam));
+		memcpy(c->harmonyRam + 3072, c->rom + 3072 + 24576, 5120);
 		memset(c->dpcpFrac, 0, sizeof(c->dpcpFrac));
 		memset(c->dpcpFracInc, 0, sizeof(c->dpcpFracInc));
 		memset(c->dpcpMusic, 0, sizeof(c->dpcpMusic));
@@ -311,6 +623,9 @@ void a26CartReset(struct A26* a) {
 		c->dpcpParamCount = 0;
 		c->dpcpFastFetch = c->dpcpLdaImmediate = false;
 		c->dpcpCycles = c->dpcpOsc = 0;
+	}
+	if (c->scheme == B_CDF) {
+		cdfReset(c);
 	}
 	c->dpcRandom = 1;
 	c->dpcClock = 0;
@@ -499,7 +814,7 @@ static void dpcpMusicCatchUp(struct A26Cart* c) {
 }
 
 static uint8_t dpcpRead(struct A26Cart* c, uint16_t at) {
-	uint8_t* display = c->dpcpRam + 3072;
+	uint8_t* display = c->harmonyRam + 3072;
 	int i = at & 7;
 	uint8_t flag = (uint8_t) (c->dpcTop[i] - (c->dpcCounter[i] & 0xFF)) > (uint8_t) (c->dpcTop[i] - c->dpcBottom[i])
 		? 0xFF : 0;
@@ -550,7 +865,7 @@ static uint8_t dpcpRead(struct A26Cart* c, uint16_t at) {
 
 // CALLFUNCTION: two copies done by the driver, or the game's own ARM code
 static void dpcpCall(struct A26Cart* c, uint8_t function) {
-	uint8_t* display = c->dpcpRam + 3072;
+	uint8_t* display = c->harmonyRam + 3072;
 
 	uint16_t from = c->dpcpParam[1] << 8 | c->dpcpParam[0];
 	uint16_t to = c->dpcCounter[c->dpcpParam[2] & 7];
@@ -574,7 +889,7 @@ static void dpcpCall(struct A26Cart* c, uint8_t function) {
 	case 254:
 	case 255: {
 		// The game's C, at $C08 with its stack at the top of RAM, back to the driver at $C00
-		struct Thumb t = { .rom = c->rom, .romSize = c->size, .ram = c->dpcpRam, .ramSize = sizeof(c->dpcpRam) };
+		struct Thumb t = { .rom = c->rom, .romSize = c->size, .ram = c->harmonyRam, .ramSize = 8192 };
 		if (!thumbCall(&t, 0xC08, 0xC00, 0x40001FFC, 2000000) && getenv("ATR_DEBUG")) {
 			fprintf(stderr, "DPC+ ARM: %s at %08X\n", t.fault ? t.fault : "?", t.faultAddress);
 		}
@@ -584,7 +899,7 @@ static void dpcpCall(struct A26Cart* c, uint8_t function) {
 }
 
 static void dpcpWrite(struct A26Cart* c, uint16_t at, uint8_t value) {
-	uint8_t* display = c->dpcpRam + 3072;
+	uint8_t* display = c->harmonyRam + 3072;
 
 	int i = at & 7;
 	switch ((at - 0x28) >> 3 & 15) {
@@ -649,7 +964,7 @@ static void dpcpWrite(struct A26Cart* c, uint16_t at, uint8_t value) {
 			break;
 		}
 		default: {
-			const uint8_t* f = c->dpcpRam + 7168 + value * 4;
+			const uint8_t* f = c->harmonyRam + 7168 + value * 4;
 			dpcpMusicCatchUp(c);
 			c->dpcpNote[i - 5] = f[0] | f[1] << 8 | f[2] << 16 | (uint32_t) f[3] << 24;
 			break;
@@ -803,6 +1118,9 @@ bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* nam
 		c->arRom[0x7FC] = 0x50;
 		c->arRom[0x7FD] = 0xF8;
 	}
+	if (c->scheme == B_CDF) {
+		cdfSetup(c);
+	}
 	(void) name;
 	return true;
 }
@@ -858,6 +1176,9 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 			c->arPending = 0;
 		}
 		return memory[at & 0x7FF];
+	}
+	if (c->scheme == B_CDF) {
+		return cdfRead(a, at);
 	}
 	if (c->scheme == B_DPCP) {
 		uint8_t byte = romAt(c, at);
@@ -944,7 +1265,7 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 }
 
 bool a26CartJitOk(const struct A26* a) {
-	return a->cart.scheme != B_DPCP;
+	return a->cart.scheme != B_DPCP && a->cart.scheme != B_CDF;
 }
 
 const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom) {
@@ -1053,6 +1374,10 @@ void a26CartWrite(struct A26* a, uint16_t address, uint8_t value) {
 		a26CartRead(a, address, &driven);
 		return;
 	}
+	if (c->scheme == B_CDF) {
+		cdfWrite(c, at, value);
+		return;
+	}
 	if (c->scheme == B_DPCP) {
 		if (at >= 0x28 && at < 0x80) {
 			dpcpWrite(c, at, value);
@@ -1159,6 +1484,9 @@ void a26CartWatch(struct A26* a, uint16_t address, uint8_t value) {
 		break;
 	case B_DPCP:
 		c->dpcpCycles++;
+		break;
+	case B_CDF:
+		c->cdfCycles++;
 		break;
 	case B_AR:
 		// Address changes are what the write delay counts (the cartridge's own are counted as

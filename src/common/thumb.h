@@ -21,6 +21,12 @@ struct Thumb {
 	bool n, z, c, v;
 	// Where the call returns to
 	uint32_t exit;
+	// The board's own ARM routines, which the code reaches with a BX to ARM code from the given
+	// address: true if that was one, and the code goes on at lr
+	bool (*armRoutine)(struct Thumb* t, uint32_t from);
+	// Driver RAM the code can't write, by offset into RAM
+	bool (*guarded)(const struct Thumb* t, uint32_t offset);
+	void* board;
 	// Run so far, over all calls
 	uint64_t instructions;
 	// Set when the code did something the chip can't (an ARM-mode jump, a bad address)
