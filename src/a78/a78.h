@@ -75,6 +75,12 @@ struct A78 {
 	uint8_t* rom;
 	// Where each page reads from, or NULL where a read needs looking at (a78.c: pages)
 	const uint8_t* page[256];
+	// Not in save states: the recompiler (Balanced and Fast), the clock in MARIA's ticks as the CPU
+	// has run it and as the machine has caught up with it
+	struct Jit* jit;
+	const uint8_t* jitMap;
+	uint64_t ticks, done;
+	bool jitOpen;
 };
 
 #endif

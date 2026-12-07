@@ -2,9 +2,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a78.h"
+#include "cpu/jit.h"
 #include "crc32.h"
 
 #include <ctype.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,9 +263,20 @@ static const uint8_t* pageAt(struct A78* a, unsigned page) {
 	return c->rom + (bank + (address & 0x1FFF)) % c->size;
 }
 
+static void jitMapAt(struct A78* a, unsigned chunk);
+
 static void pages(struct A78* a) {
 	for (unsigned i = 0; i < 256; i++) {
-		a->page[i] = pageAt(a, i);
+		const uint8_t* page = pageAt(a, i);
+		if (page == a->page[i]) {
+			continue;
+		}
+		a->page[i] = page;
+		if (a->jit && i >= 0x40) {
+			for (unsigned k = 0; k < 0x100 >> JIT_CHUNK_SHIFT; k++) {
+				jitMapAt(a, (i << 8 >> JIT_CHUNK_SHIFT) + k);
+			}
+		}
 	}
 }
 
@@ -586,6 +599,7 @@ static void advanceSlow(struct A78* a, int clocks) {
 		int next = nextEvent(a);
 		int step = next - a->lineClock < clocks ? next - a->lineClock : clocks;
 		a->lineClock += step;
+		a->done += (uint64_t) step;
 		clocks -= step;
 		// The RIOT's timer and POKEY run on the CPU's clock, halted or not
 		a->cycleClocks += step;
@@ -673,6 +687,7 @@ static inline void advance(struct A78* a, int clocks) {
 		bool pokey = a->cart.pokeyAt;
 		if (!pokey || a->pokey.quiet >= cycles) {
 			a->lineClock += clocks;
+			a->done += (uint64_t) clocks;
 			a->cycleClocks = (a->cycleClocks + clocks) & 3;
 			riotClocks(&a->riot, (uint32_t) cycles);
 			if (pokey) {
@@ -858,10 +873,10 @@ static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 	if (address >= 0x3000 || (a->cart.pokeyAt == 0x0800 && address >= 0x800 && address < 0x810)) {
 		cartWrite(a, address, value);
 	} else if (address >= 0x1800) {
-		if (address < 0x2800) {
-			a->ram[address - 0x1800] = value;
-		} else {
-			a->ram[0x800 + (address & 0x7FF)] = value;
+		unsigned at = address < 0x2800 ? address - 0x1800u : 0x800u + (address & 0x7FF);
+		a->ram[at] = value;
+		if (a->jitMap && a->jitMap[0x1800 + at]) {
+			jitWritten(a->jit, 0x1800 + at, 1);
 		}
 	} else if (address < 0x400) {
 		uint16_t low = address & 0xFF;
@@ -901,6 +916,15 @@ static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 #define M6502_NAME(x) a78Cpu##x
 #define M6502_CMOS 0
 #include "cpu/m6502.inc"
+
+static void jitSync(struct A78* a);
+
+// One instruction on the interpreter, in Balanced and Fast
+static void jitStep(struct A78* a) {
+	jitSync(a);
+	a78CpuStep(a, &a->cpu);
+	a->ticks = a->done;
+}
 
 // MARIA's colours: 16 hues around the subcarrier's phase at 16 brightnesses
 static void makeColors(struct A78* a) {
@@ -970,6 +994,110 @@ static void power(struct A78* a) {
 	a78CpuReset(a, &a->cpu);
 }
 
+// --- The recompiler's view of the 7800
+
+// The machine caught up with the CPU's clock
+static void jitSync(struct A78* a) {
+	if (!a->cart.pokeyAt) {
+		if (a->ticks > a->done) {
+			advance(a, (int) (a->ticks - a->done));
+		}
+	} else while (a->ticks > a->done) {
+		// A POKEY's output changes are timed at the end of the access they happen in: compiled code's
+		// accesses are four ticks each, and its quiet cycles can go at once
+		uint64_t left = a->ticks - a->done;
+		uint64_t quiet = a->pokey.quiet > 1 ? (uint64_t) (a->pokey.quiet - 1) * 4 : 0;
+		advance(a, (int) (left <= quiet ? left : quiet >= 4 ? quiet : 4));
+	}
+	a->ticks = a->done;
+}
+
+static uint8_t jitRead(void* console, uint16_t address) {
+	struct A78* a = console;
+	jitSync(a);
+	uint8_t value = busRead(a, address);
+	a->ticks = a->done;
+	return value;
+}
+
+static void jitWrite(void* console, uint16_t address, uint8_t value) {
+	struct A78* a = console;
+	jitSync(a);
+	busWrite(a, address, value);
+	a->ticks = a->done;
+}
+
+static void jitStepAt(void* console) {
+	jitStep(console);
+}
+
+// MARIA's DMA (which steals cycles, raises the NMI and reads what the CPU wrote) and the frame's end
+// happen on the interpreter, as does a WSYNC's hold.
+static uint64_t jitDue(void* console, bool* leave) {
+	struct A78* a = console;
+	jitSync(a);
+	*leave = a->frameDone;
+	if (a->wsync) {
+		return a->ticks;
+	}
+	int until = a->dmaDone ? LINE_CLOCKS - a->lineClock + DMA_START : DMA_START - a->lineClock;
+	if (a->dmaDone && a->line == a->lines - 1) {
+		until = LINE_CLOCKS - a->lineClock;
+	}
+	return a->ticks + (uint64_t) until;
+}
+
+// Plain memory by 64-byte chunk: the RAM (code only where no other address reaches it but the
+// mirror above, whose writes go through busWrite) and the cartridge's ROM
+static void jitMapAt(struct A78* a, unsigned chunk) {
+	unsigned address = chunk << JIT_CHUNK_SHIFT;
+	uint8_t* ram = NULL;
+	const uint8_t* read = NULL;
+	bool code = false;
+	if (address < 0x200 && (address & 0xC0)) {
+		ram = a->ram + 0x800 + address;
+	} else if (address >= 0x1800 && address < 0x2800) {
+		ram = a->ram + (address - 0x1800);
+		code = !((address & 0xFF00) == 0x2000 || (address & 0xFF00) == 0x2100) || !(address & 0xC0);
+	} else if (address >= 0x2800 && address < 0x3000) {
+		read = a->ram + 0x800 + (address & 0x7FF);
+	} else if (address >= 0x4000 && a->page[address >> 8]) {
+		read = a->page[address >> 8] + (address & 0xFF);
+		code = read >= a->cart.rom && read < a->cart.rom + a->cart.size;
+	}
+	jitMapChunk(a->jit, chunk, ram ? ram : read, ram, code);
+}
+
+static void jitMapAll(struct A78* a) {
+	for (unsigned chunk = 0; chunk < JIT_CHUNKS; chunk++) {
+		jitMapAt(a, chunk);
+	}
+}
+
+static void jitStart(struct A78* a) {
+	struct JitConsole io = {
+		.console = a,
+		.cpu = &a->cpu,
+		.ticks = &a->ticks,
+		.cmos = 0,
+		.accessTicks = 4,
+		.open = &a->jitOpen,
+		.ioExtra = 2,
+		.stepAtDeadline = true,
+		.bus = &a->bus,
+		.step = jitStepAt,
+		.due = jitDue,
+		.read = jitRead,
+		.write = jitWrite,
+	};
+	a->ticks = a->done;
+	a->jit = jitCreate(&io);
+	if (a->jit) {
+		jitMapAll(a);
+		a->jitMap = jitCodeMap(a->jit);
+	}
+}
+
 static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	struct A78* a = calloc(1, sizeof(*a));
 	if (!a) {
@@ -1005,6 +1133,7 @@ static void destroy(void* console) {
 		}
 	}
 #endif
+	jitDestroy(a->jit);
 	free(a->rom);
 	free(a);
 }
@@ -1021,6 +1150,13 @@ static void run(void* console, const struct AtrInput* input) {
 	a->input = *input;
 	updateInput(a);
 	a->frameDone = false;
+	if (atrMode == ATR_EXACT) {
+		jitDestroy(a->jit);
+		a->jit = NULL;
+		a->jitMap = NULL;
+	} else if (!a->jit) {
+		jitStart(a);
+	}
 	static int trace = -1;
 	if (trace < 0) {
 		trace = getenv("ATR_TRACE") ? atoi(getenv("ATR_TRACE")) : 0;
@@ -1031,7 +1167,14 @@ static void run(void* console, const struct AtrInput* input) {
 			fprintf(stderr, "%04X a%02X x%02X y%02X s%02X p%02X line %d c%d\n", a->cpu.pc, a->cpu.a, a->cpu.x, a->cpu.y,
 				a->cpu.s, a->cpu.p, a->line, a->lineClock);
 		}
-		a78CpuStep(a, &a->cpu);
+		if (a->jit) {
+			if (!trace && jitRun(a->jit)) {
+				continue;
+			}
+			jitStep(a);
+		} else {
+			a78CpuStep(a, &a->cpu);
+		}
 	}
 	blipEnd(&a->blip, (uint32_t) a->lines * LINE_CLOCKS);
 }
@@ -1055,25 +1198,32 @@ static double fps(void* console) {
 	return (a->pal ? 7093788.0 : 7159090.0) / LINE_CLOCKS / a->lines;
 }
 
+enum { STATE_SIZE = offsetof(struct A78, jit) };
+
 static size_t stateSize(void* console) {
-	return sizeof(struct A78);
+	return STATE_SIZE;
 }
 
 static bool stateSave(void* console, uint8_t* data) {
-	memcpy(data, console, sizeof(struct A78));
+	memcpy(data, console, STATE_SIZE);
 	return true;
 }
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A78* a = console;
-	if (size != sizeof(struct A78)) {
+	if (size != STATE_SIZE) {
 		return false;
 	}
 	uint8_t* rom = a->rom;
-	memcpy(a, data, sizeof(*a));
+	memcpy(a, data, STATE_SIZE);
 	a->rom = rom;
 	a->cart.rom = rom;
 	pages(a);
+	if (a->jit) {
+		jitMapAll(a);
+		jitFlush(a->jit);
+	}
+	a->ticks = a->done;
 	return true;
 }
 
