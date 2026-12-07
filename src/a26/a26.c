@@ -16,10 +16,12 @@
 // the RIOT, whose A9 picks RAM (clear) or its ports and timer.
 
 // The TIA runs behind the CPU until something could see it: an access to it, WSYNC, or the end of
-// a line (where a frame can end). The DPC's music, which it samples, keeps it in step.
+// a line (where a frame can end). The DPC's music, which it samples, runs behind it in turn.
 static inline void tiaCatchUp(struct A26* a) {
 	if (a->tiaOwed) {
 		int clocks = a->tiaOwed * 3;
+		a->dpcBase = a->accesses - a->tiaOwed;
+		a->dpcClockStart = a->tia.frameClock;
 		a->tiaOwed = 0;
 		tiaClocks(a, clocks);
 	}
@@ -36,6 +38,7 @@ static inline void lineCheck(struct A26* a) {
 static inline void hold(struct A26* a) {
 	a->wsync = false;
 	tiaCatchUp(a);
+	a->dpcHold = true;
 	if (a->tia.hctr && a->tia.hctr % 3 == 0) {
 		int cycles = (TIA_LINE - a->tia.hctr) / 3;
 		riotClocks(&a->riot, (uint32_t) cycles);
@@ -45,6 +48,7 @@ static inline void hold(struct A26* a) {
 		riotClock(&a->riot);
 		tiaClocks(a, 3);
 	}
+	a->dpcHold = false;
 }
 
 static inline void cycle(struct A26* a) {
@@ -53,8 +57,14 @@ static inline void cycle(struct A26* a) {
 	}
 	riotClock(&a->riot);
 	a->tiaOwed++;
-	if (a->cart.scheme == A26_SCHEME_DPC) {
+	a->accesses++;
+}
+
+// Before the CPU reaches the DPC's registers, the TIA and the DPC's music are where it is
+static inline void dpcSync(struct A26* a, uint16_t address) {
+	if (a->cart.scheme == A26_SCHEME_DPC && !(address & 0xF80)) {
 		tiaCatchUp(a);
+		a26CartSync(a, a->accesses - 1);
 	}
 }
 
@@ -65,6 +75,7 @@ static inline uint8_t busRead(struct A26* a, uint16_t address) {
 	a->lastWrite = false;
 	if (address & 0x1000) {
 		bool driven;
+		dpcSync(a, address);
 		value = a26CartRead(a, address, &driven);
 	} else if (!(address & 0x80)) {
 		tiaCatchUp(a);
@@ -90,6 +101,7 @@ static inline void busWrite(struct A26* a, uint16_t address, uint8_t value) {
 	a->bus = value;
 	a->lastWrite = true;
 	if (address & 0x1000) {
+		dpcSync(a, address);
 		a26CartWrite(a, address, value);
 	} else if (!(address & 0x80)) {
 		tiaCatchUp(a);
@@ -117,6 +129,7 @@ static void jitSync(struct A26* a) {
 	a->done = a->ticks;
 	riotClocks(&a->riot, cycles);
 	a->tiaOwed = (uint16_t) (a->tiaOwed + cycles);
+	a->accesses += cycles;
 }
 
 // RAM, and each mapped mirror of the cartridge where its reads are plain
@@ -345,6 +358,7 @@ static void power(struct A26* a) {
 	a->riot.inB = 0x3F;
 	tiaReset(a);
 	a26CartReset(a);
+	a->dpcApplied = a->accesses;
 	a->bus = 0;
 	a->wsync = false;
 	a->cpu.s = 0xFD;
@@ -554,7 +568,9 @@ static size_t stateSize(void* console) {
 }
 
 static bool stateSave(void* console, uint8_t* data) {
-	tiaCatchUp(console);
+	struct A26* a = console;
+	tiaCatchUp(a);
+	a26CartSync(a, a->accesses);
 	memcpy(data, console, STATE_SIZE);
 	return true;
 }
@@ -569,6 +585,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->romCopy = rom;
 	a->cart.rom = rom;
 	a->tiaOwed = 0;
+	a->dpcApplied = a->accesses;
 	memset(a->rowKept, 0, sizeof(a->rowKept));
 	if (a->jit) {
 		jitFlush(a->jit);

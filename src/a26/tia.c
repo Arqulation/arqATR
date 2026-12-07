@@ -426,7 +426,7 @@ static void sound(struct A26* a, int hctr, uint32_t frameClock) {
 	case 37:
 	case 149: {
 		tiaSoundPhase1(&t->sound);
-		int level = tiaSoundLevel(&t->sound) + a26CartSound(a) * 600;
+		int level = tiaSoundLevel(&t->sound) + a26CartSound(a, frameClock) * 600;
 		if (level != t->soundLevel) {
 			blipDelta2(&a->blip, frameClock, level - t->soundLevel, level - t->soundLevel);
 			t->soundLevel = level;

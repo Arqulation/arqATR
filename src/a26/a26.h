@@ -176,6 +176,10 @@ struct A26 {
 	// left on the interpreter, and the remaps in this frame
 	uint8_t jitRest;
 	uint16_t jitRemaps;
+	// Bus accesses, and the DPC's music: the accesses its clock has counted, and where the TIA's
+	// catching up started (its first access and clock) or that it is in a WSYNC hold
+	uint32_t accesses, dpcApplied, dpcBase, dpcClockStart;
+	bool dpcHold;
 	// A WSYNC hold compiled code ran ended the frame: the next instruction is still this frame's
 	bool jitOneMore;
 };
@@ -190,7 +194,7 @@ void tiaWrite(struct A26* a, uint16_t address, uint8_t value);
 enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port);
 
 // cart.c
-// The board whose music the TIA samples, which keeps the TIA in step with the CPU
+// The board whose music the TIA samples
 enum { A26_SCHEME_DPC = 19 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
 void a26CartReset(struct A26* a);
@@ -205,10 +209,12 @@ void a26CartWatch(struct A26* a, uint16_t address, uint8_t value);
 // 64 below $1000) can be read straight from: ROM (*rom set), a RAM's read port, or NULL
 bool a26CartJitOk(const struct A26* a);
 const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom);
+// The DPC's music clock, which counts bus accesses, caught up to the one numbered to (a->accesses)
+void a26CartSync(struct A26* a, uint32_t to);
 const char* a26CartName(const struct A26* a);
 // Starts a game that needs no reset vector (a Supercharger load); false for any other
 bool a26CartStart(struct A26* a);
-// A board's own sound, 0-15
-int a26CartSound(const struct A26* a);
+// A board's own sound, 0-15, at a TIA clock of the frame
+int a26CartSound(struct A26* a, uint32_t frameClock);
 
 #endif

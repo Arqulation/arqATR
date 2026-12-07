@@ -996,6 +996,12 @@ const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom) {
 	return c->rom + romOffset(c, at);
 }
 
+void a26CartSync(struct A26* a, uint32_t to) {
+	for (; (int32_t) (to - a->dpcApplied) > 0; a->dpcApplied++) {
+		dpcClock(&a->cart);
+	}
+}
+
 void a26CartWrite(struct A26* a, uint16_t address, uint8_t value) {
 	struct A26Cart* c = &a->cart;
 	uint16_t at = address & 0x0FFF;
@@ -1108,9 +1114,6 @@ void a26CartWatch(struct A26* a, uint16_t address, uint8_t value) {
 			setBank(c, ((address & 0x40) >> 6) | 0xE);
 		}
 		break;
-	case B_DPC:
-		dpcClock(c);
-		break;
 	case B_DPCP:
 		c->dpcpCycles++;
 		break;
@@ -1131,6 +1134,11 @@ bool a26CartStart(struct A26* a) {
 	return false;
 }
 
-int a26CartSound(const struct A26* a) {
-	return a->cart.scheme == B_DPC ? dpcMusicLevel(&a->cart) : 0;
+int a26CartSound(struct A26* a, uint32_t frameClock) {
+	if (a->cart.scheme != B_DPC) {
+		return 0;
+	}
+	// Each access's three TIA clocks see the oscillator as it was before the access
+	a26CartSync(a, a->dpcHold ? a->accesses : a->dpcBase + (frameClock - a->dpcClockStart) / 3);
+	return dpcMusicLevel(&a->cart);
 }
