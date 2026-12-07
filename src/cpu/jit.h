@@ -62,6 +62,10 @@ bool jitRun(struct Jit* jit);
 // through compiled code: the interpreter, or a coprocessor.
 void jitWritten(struct Jit* jit, uint32_t address, uint32_t size);
 const uint8_t* jitCodeMap(const struct Jit* jit);
+// The console wrote, its own way, the byte at host that address shows or has shown, which compiled
+// code reads straight from but doesn't write (a board's RAM behind a read-only map): blocks compiled
+// from it go, parked ones too.
+void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host);
 // Throws away every compiled block, after a state is loaded.
 void jitFlush(struct Jit* jit);
 // Where accesses to a 64-byte chunk of the address space go (chunk = address >> 6): reads to read,

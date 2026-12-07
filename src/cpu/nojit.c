@@ -20,6 +20,9 @@ bool jitRun(struct Jit* jit) {
 void jitWritten(struct Jit* jit, uint32_t address, uint32_t size) {
 }
 
+void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host) {
+}
+
 const uint8_t* jitCodeMap(const struct Jit* jit) {
 	return NULL;
 }

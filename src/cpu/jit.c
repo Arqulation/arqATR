@@ -811,6 +811,44 @@ void jitWritten(struct Jit* jit, uint32_t address, uint32_t size) {
 	}
 }
 
+void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host) {
+	uintptr_t map = (uintptr_t) host - address;
+	unsigned chunk = address >> JIT_CHUNK_SHIFT;
+	bool hit = false;
+	int first = (int) (address >> 8) - 1;
+	for (int page = first < 0 ? 0 : first; page <= address >> 8; page++) {
+		for (struct Block** at = &jit->parkedPages[page]; *at;) {
+			struct Block* b = *at;
+			uint32_t offset = address - b->pc;
+			// Parked blocks compiled from the byte, where their map shows it, and not reading it as
+			// they run
+			bool from = b->pc <= address && b->end > address && !(b->loose[offset >> 3] >> (offset & 7) & 1)
+				&& (chunk == b->pc >> JIT_CHUNK_SHIFT ? b->mapFirst == map
+					: chunk == (b->end - 1) >> JIT_CHUNK_SHIFT ? b->mapLast == map : true);
+			if (!from) {
+				at = &b->nextInPage;
+				continue;
+			}
+			*at = b->nextInPage;
+			b->valid = false;
+			unlinkOut(b);
+			for (struct Link* link = b->incoming; link; link = link->nextIn) {
+				link->to = NULL;
+			}
+			b->incoming = NULL;
+			b->nextInPage = jit->dead;
+			jit->dead = b;
+			jit->invalidations++;
+			hit = true;
+		}
+	}
+	if (jit->rmap[chunk] == map) {
+		jitWritten(jit, address, 1);
+	} else if (hit && jit->smc[address] < 255) {
+		jit->smc[address]++;
+	}
+}
+
 const uint8_t* jitCodeMap(const struct Jit* jit) {
 	return jit->codeMap;
 }
