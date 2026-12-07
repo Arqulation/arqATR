@@ -561,8 +561,10 @@ static void payWith(struct Pokey* p, uint8_t lazyMask) {
 		payLazy(p, run, cycles);
 	}
 	lazyMask = (lazyMask | lazyMask >> 4) & 15;
-	uint32_t base = 0;
+	uint32_t base = 0, period = 0, div = 0;
 	if (p->skctl & 3) {
+		period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
+		div = p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64;
 		p->poly17 = poly17On(p->poly17, cycles);
 		p->poly9 = (uint16_t) jump(p->poly9, cycles, poly9Seq, poly9At, POLY9);
 		p->poly5 = (uint8_t) jump(p->poly5, cycles, poly5Seq, poly5At, POLY5);
@@ -577,7 +579,16 @@ static void payWith(struct Pokey* p, uint8_t lazyMask) {
 		if (p->borrow[i] && !(lazyMask >> i & 1)) {
 			p->borrow[i] -= owed;
 		} else if (!(lazyMask >> i & 1) && counting(p, i)) {
-			p->counter[i] -= fastChannel(p, i) ? (int32_t) cycles : (int32_t) base;
+			bool const fast = fastChannel(p, i);
+			uint32_t const ticks = fast ? cycles : base, n = p->counter[i] > 1 ? (uint32_t) p->counter[i] : 1;
+			if (ticks < n) {
+				p->counter[i] -= (int32_t) ticks;
+			} else {
+				// It ran out on the n-th count, its borrow under way since
+				uint32_t at = fast ? n : period - div + (n - 1) * period;
+				p->counter[i] -= (int32_t) n;
+				p->borrow[i] = (uint8_t) (3 - (cycles - at));
+			}
 		}
 		if (p->audfWait[i]) {
 			p->audfWait[i] -= owed;
@@ -675,16 +686,17 @@ static void quietCycles(const struct Pokey* p, uint8_t lazyMask, uint16_t* quiet
 		} else if (!counting(p, i)) {
 			continue;
 		} else {
+			// Through the cycle it runs out in and two of its borrow's three
 			uint32_t left = p->counter[i] > 0 ? (uint32_t) p->counter[i] - 1 : 0;
 			if (fastChannel(p, i)) {
-				cycles = left;
+				cycles = left + 3;
 			} else if ((p->skctl & 3) == 0) {
 				continue;
 			} else {
 				// The base clock's next tick, and those after it, a period apart
 				uint32_t period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
 				uint32_t next = period - (p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64);
-				cycles = next - 1 + period * left;
+				cycles = next + 2 + period * left;
 			}
 		}
 		if ((quietMask >> i & 1) && cycles < quiet) {
