@@ -147,9 +147,10 @@ struct Block {
 	// Bytes in it compiled code doesn't depend on (operands read as it runs), by offset
 	uint8_t loose[(MAX_BLOCK_INSTS * 3 + 7) / 8];
 	// The map of its first and last chunk when it was compiled; put aside (not in pages) while one
-	// of them shows something else
+	// of them shows something else, unless it is checked: then it stays, and its code checks the map
+	// as it is entered
 	uintptr_t mapFirst, mapLast;
-	bool rom, parked;
+	bool rom, parked, checked;
 };
 
 enum { LAST_NONE = 0x10000 };
@@ -198,8 +199,9 @@ struct Jit {
 	uintptr_t rmap[JIT_CHUNKS], wmap[JIT_CHUNKS];
 
 	struct JitConsole io;
-	// The console maps its memory by chunk (jitMapChunk) rather than giving a RAM top
-	bool mapped, compiledEver;
+	// The console maps its memory by chunk (jitMapChunk) rather than giving a RAM top; a block was
+	// compiled that checks the map
+	bool mapped, compiledEver, checking;
 	// From zpLow and stackLow up, the zero page and the stack are plain memory in one piece: host
 	// address zpHost + address, stackHost + address
 	uint32_t zpLow, stackLow;
@@ -217,6 +219,8 @@ struct Jit {
 	// Blocks parked by page, and the chunks' flags
 	struct Block* parkedPages[256];
 	uint8_t chunkFlags[JIT_CHUNKS];
+	// Chunks a block that doesn't check the map may have been compiled from
+	bool plain[JIT_CHUNKS];
 	// The RAM top and fetch saving the code was compiled for, and the instructions the interpreter
 	// has run since they changed
 	uint32_t codeRamTop, foreignSteps;

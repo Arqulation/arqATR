@@ -41,6 +41,7 @@ static struct {
 	uint8_t* write;
 	uint8_t* ioRead;
 	uint8_t* ioWrite;
+	uint8_t* recheck;
 	uint8_t* dispatch;
 } routine;
 
@@ -278,6 +279,15 @@ bool backendInit(struct Jit* jit) {
 	routine.dispatch = e.p;
 	xLoad(&e, 8, RAX, JIT(lookup));
 	xJmpM(&e, MI(RAX, RCX, 8, 0));
+
+	// A block entered (at rdx) whose map shows something else: through the lookup table to the
+	// pc in ecx, or out if the table has that block too
+	routine.recheck = e.p;
+	xLoad(&e, 8, RAX, JIT(lookup));
+	xLoad(&e, 8, RAX, MI(RAX, RCX, 8, 0));
+	xAluRR(&e, X_CMP, 8, R(RAX), RDX);
+	xJcc(&e, CC_E, jit->missRoutine);
+	xJmpR(&e, RAX);
 
 	if (e.p > e.end) {
 		return false;
@@ -1122,6 +1132,16 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	c->e = (struct Emitter) { jit->codeNext, jit->codeNext, jit->codeEnd };
 	c->nz = R_NZ;
 	block->entry = c->e.p;
+	uint8_t* wrongMap[2] = { NULL, NULL };
+	if (block->checked) {
+		unsigned chunk[2] = { block->pc >> JIT_CHUNK_SHIFT, (block->end - 1) >> JIT_CHUNK_SHIFT };
+		uintptr_t map[2] = { block->mapFirst, block->mapLast };
+		for (int i = 0; i < 1 + (chunk[1] != chunk[0]); i++) {
+			xMovI64(&c->e, RAX, map[i]);
+			xAluRR(&c->e, X_CMP, 8, M(R_JIT, (int32_t) (offsetof(struct Jit, rmap) + chunk[i] * sizeof(uintptr_t))), RAX);
+			wrongMap[i] = xJcc(&c->e, CC_NE, NULL);
+		}
+	}
 	bool open = false;
 	int d = -1;
 	for (int i = 0; i < count; i++) {
@@ -1149,6 +1169,16 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	}
 	for (int k = 0; k < c->coldCount; k++) {
 		emitCold(c, &c->cold[k]);
+	}
+	if (wrongMap[0]) {
+		for (int i = 0; i < 2; i++) {
+			if (wrongMap[i]) {
+				patchHere(&c->e, wrongMap[i]);
+			}
+		}
+		xMovI(&c->e, RCX, block->pc);
+		xMovI64(&c->e, RDX, (uint64_t) (uintptr_t) block->entry);
+		xJmp(&c->e, routine.recheck);
 	}
 	bool fits = c->e.p <= c->e.end;
 	if (fits) {

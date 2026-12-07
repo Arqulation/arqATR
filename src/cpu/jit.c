@@ -597,7 +597,9 @@ static void freeBlock(struct Block* block) {
 // be running.
 static void removeBlock(struct Jit* jit, struct Block* block) {
 	block->valid = false;
-	jit->lookup[block->pc] = jit->missRoutine;
+	if (jit->lookup[block->pc] == block->entry) {
+		jit->lookup[block->pc] = jit->missRoutine;
+	}
 	for (struct Link* link = block->incoming; link; link = link->nextIn) {
 		backendPatch(link->site, link->stub);
 		link->to = NULL;
@@ -647,6 +649,33 @@ static bool invalidate(struct Jit* jit, uint32_t start, uint32_t end, const stru
 	return hit;
 }
 
+// Throws away the blocks compiled from any of [start, end) but those that check the map
+static void invalidateUnchecked(struct Jit* jit, uint32_t start, uint32_t end) {
+	uint32_t from = start, to = end;
+	int first = (int) (start >> 8) - 1;
+	for (int page = first < 0 ? 0 : first; page <= (int) ((end - 1) >> 8); page++) {
+		struct Block* b = jit->pages[page];
+		while (b) {
+			struct Block* next = b->nextInPage;
+			if (b->pc < end && b->end > start && !b->checked) {
+				from = b->pc < from ? b->pc : from;
+				to = b->end > to ? b->end : to;
+				removeBlock(jit, b);
+			}
+			b = next;
+		}
+	}
+	memset(jit->codeMap + from, 0, to - from);
+	first = (int) (from >> 8) - 1;
+	for (int page = first < 0 ? 0 : first; page <= (int) ((to - 1) >> 8) && page < 256; page++) {
+		for (struct Block* b = jit->pages[page]; b; b = b->nextInPage) {
+			if (b->pc < to && b->end > from) {
+				markCode(jit, b);
+			}
+		}
+	}
+}
+
 static void freeList(struct Block** list) {
 	while (*list) {
 		struct Block* next = (*list)->nextInPage;
@@ -674,6 +703,8 @@ void jitFlush(struct Jit* jit) {
 	}
 	memset(jit->codeMap, 0, 0x10000);
 	jit->codeNext = jit->codeStart;
+	jit->checking = false;
+	memset(jit->plain, 0, sizeof(jit->plain));
 	jit->flushes++;
 	jit->codeRamTop = jit->io.ramTop;
 	jit->codeSaving = jit->io.saving;
@@ -714,12 +745,23 @@ static bool fromRom(const struct Jit* jit, uint32_t pc, uint32_t end) {
 	return true;
 }
 
+static void markPlain(struct Jit* jit, const struct Block* b) {
+	for (uint32_t chunk = b->pc >> JIT_CHUNK_SHIFT; chunk <= (b->end - 1) >> JIT_CHUNK_SHIFT; chunk++) {
+		jit->plain[chunk] = true;
+	}
+}
+
+// Whether the map shows what the block was compiled from
+static bool shows(const struct Jit* jit, const struct Block* b) {
+	return b->mapFirst == mapAt(jit, b->pc) && b->mapLast == mapAt(jit, b->end - 1) && codeOk(jit, b->pc, b->end - b->pc)
+		&& fromRom(jit, b->pc, b->end);
+}
+
 // A block parked at pc that the map shows again
 static struct Block* unpark(struct Jit* jit, uint16_t pc) {
 	for (struct Block** at = &jit->parkedPages[pc >> 8]; *at; at = &(*at)->nextInPage) {
 		struct Block* b = *at;
-		if (b->pc != pc || b->mapFirst != mapAt(jit, b->pc) || b->mapLast != mapAt(jit, b->end - 1)
-			|| !codeOk(jit, b->pc, b->end - b->pc) || !fromRom(jit, b->pc, b->end)) {
+		if (b->pc != pc || !shows(jit, b)) {
 			continue;
 		}
 		*at = b->nextInPage;
@@ -728,6 +770,7 @@ static struct Block* unpark(struct Jit* jit, uint16_t pc) {
 		jit->pages[pc >> 8] = b;
 		jit->lookup[pc] = b->entry;
 		markCode(jit, b);
+		markPlain(jit, b);
 		for (struct Link* link = b->incoming; link; link = link->nextIn) {
 			if (live(link->from)) {
 				backendPatch(link->site, b->entry);
@@ -753,6 +796,8 @@ void jitMapChunk(struct Jit* jit, unsigned chunk, const uint8_t* read, uint8_t* 
 		return;
 	}
 	bool first = !jit->mapped;
+	// What blocks that check the map can't see: the chunk no longer code, or written to
+	bool unseen = ((jit->chunkFlags[chunk] & CHUNK_CODE) && !code) || (w && !jit->wmap[chunk]);
 	jit->mapped = true;
 	jit->rmap[chunk] = r;
 	jit->wmap[chunk] = w;
@@ -770,20 +815,33 @@ void jitMapChunk(struct Jit* jit, unsigned chunk, const uint8_t* read, uint8_t* 
 	if (first || chunk < 8) {
 		mapLows(jit);
 	}
+	jit->leave = 1;
+	if (!jit->plain[chunk] && !unseen) {
+		return;
+	}
+	jit->plain[chunk] = false;
 	uint32_t lo = (uint32_t) base, hi = lo + (1u << JIT_CHUNK_SHIFT);
 	int firstPage = (int) (lo >> 8) - 1;
+	bool others = false;
 	for (int page = firstPage < 0 ? 0 : firstPage; page <= (int) ((hi - 1) >> 8); page++) {
 		struct Block* b = jit->pages[page];
 		while (b) {
 			struct Block* next = b->nextInPage;
-			if (b->pc < hi && b->end > lo && b->rom) {
-				parkBlock(jit, b);
+			if (b->pc < hi && b->end > lo && !b->checked) {
+				if (b->rom) {
+					parkBlock(jit, b);
+				} else {
+					others = true;
+				}
 			}
 			b = next;
 		}
 	}
-	invalidate(jit, lo, hi, NULL);
-	jit->leave = 1;
+	if (unseen) {
+		invalidate(jit, lo, hi, NULL);
+	} else if (others) {
+		invalidateUnchecked(jit, lo, hi);
+	}
 }
 
 void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
@@ -811,21 +869,34 @@ void jitWritten(struct Jit* jit, uint32_t address, uint32_t size) {
 	}
 }
 
+// Whether the block was compiled from the byte at address where map shows it, and doesn't read it
+// as it runs
+static bool compiledFrom(const struct Block* b, uint16_t address, uintptr_t map) {
+	unsigned chunk = address >> JIT_CHUNK_SHIFT;
+	uint32_t offset = address - b->pc;
+	return b->pc <= address && b->end > address && !(b->loose[offset >> 3] >> (offset & 7) & 1)
+		&& (chunk == b->pc >> JIT_CHUNK_SHIFT ? b->mapFirst == map
+			: chunk == (b->end - 1) >> JIT_CHUNK_SHIFT ? b->mapLast == map : true);
+}
+
 void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host) {
 	uintptr_t map = (uintptr_t) host - address;
 	unsigned chunk = address >> JIT_CHUNK_SHIFT;
-	bool hit = false;
+	bool hit = false, shown = jit->rmap[chunk] == map;
 	int first = (int) (address >> 8) - 1;
 	for (int page = first < 0 ? 0 : first; page <= address >> 8; page++) {
+		// Checked blocks from it the map doesn't show now
+		for (struct Block* b = jit->pages[page]; b && !shown;) {
+			struct Block* next = b->nextInPage;
+			if (b->checked && compiledFrom(b, address, map)) {
+				removeBlock(jit, b);
+				hit = true;
+			}
+			b = next;
+		}
 		for (struct Block** at = &jit->parkedPages[page]; *at;) {
 			struct Block* b = *at;
-			uint32_t offset = address - b->pc;
-			// Parked blocks compiled from the byte, where their map shows it, and not reading it as
-			// they run
-			bool from = b->pc <= address && b->end > address && !(b->loose[offset >> 3] >> (offset & 7) & 1)
-				&& (chunk == b->pc >> JIT_CHUNK_SHIFT ? b->mapFirst == map
-					: chunk == (b->end - 1) >> JIT_CHUNK_SHIFT ? b->mapLast == map : true);
-			if (!from) {
+			if (!compiledFrom(b, address, map)) {
 				at = &b->nextInPage;
 				continue;
 			}
@@ -842,7 +913,7 @@ void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host) {
 			hit = true;
 		}
 	}
-	if (jit->rmap[chunk] == map) {
+	if (shown) {
 		jitWritten(jit, address, 1);
 	} else if (hit && jit->smc[address] < 255) {
 		jit->smc[address]++;
@@ -887,6 +958,12 @@ static struct Block* compile(struct Jit* jit, uint16_t pc) {
 	if (jit->mapped) {
 		block->mapFirst = mapAt(jit, pc);
 		block->mapLast = mapAt(jit, at - 1);
+		// In chunks mapped elsewhere before, it checks the map rather than being put aside (two
+		// chunks at most, which the check covers)
+		unsigned first = pc >> JIT_CHUNK_SHIFT, last = (at - 1) >> JIT_CHUNK_SHIFT;
+		block->checked = block->rom && last - first <= 1
+			&& ((jit->chunkFlags[first] | jit->chunkFlags[last]) & CHUNK_BANKED);
+		jit->checking |= block->checked;
 	}
 	for (int i = 0; i < count; i++) {
 		for (int k = 1; k < insts[i].len; k++) {
@@ -915,17 +992,22 @@ static struct Block* compile(struct Jit* jit, uint16_t pc) {
 	jit->pages[pc >> 8] = block;
 	jit->lookup[pc] = block->entry;
 	markCode(jit, block);
+	if (!block->checked) {
+		markPlain(jit, block);
+	}
 	jit->compiles++;
 	jit->compiledEver = true;
 	return block;
 }
 
+// The block at pc the map shows
 static struct Block* blockAt(struct Jit* jit, uint16_t pc) {
-	if (jit->lookup[pc] == jit->missRoutine) {
+	if (jit->lookup[pc] == jit->missRoutine && !jit->checking) {
 		return NULL;
 	}
 	for (struct Block* b = jit->pages[pc >> 8]; b; b = b->nextInPage) {
-		if (b->pc == pc) {
+		if (b->pc == pc && (!b->checked || shows(jit, b))) {
+			jit->lookup[pc] = b->entry;
 			return b;
 		}
 	}
@@ -939,15 +1021,21 @@ static void* entryFor(struct Jit* jit, uint32_t pc, bool mid) {
 		return NULL;
 	}
 	void* entry = jit->lookup[pc];
-	if (entry != jit->missRoutine) {
+	if (entry != jit->missRoutine && !jit->checking) {
 		jit->midSteps = 0;
 		return entry;
 	}
-	if (mid && jit->codeMap[pc] && ++jit->midSteps <= MID_STEPS) {
+	struct Block* block = jit->checking ? blockAt(jit, (uint16_t) pc) : NULL;
+	if (block) {
+		jit->midSteps = 0;
+		return block->entry;
+	}
+	// A block starts there for another map: not the middle of one
+	if (mid && entry == jit->missRoutine && jit->codeMap[pc] && ++jit->midSteps <= MID_STEPS) {
 		return NULL;
 	}
 	jit->midSteps = 0;
-	struct Block* block = unpark(jit, (uint16_t) pc);
+	block = unpark(jit, (uint16_t) pc);
 	if (block) {
 		return block->entry;
 	}

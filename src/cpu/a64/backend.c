@@ -42,6 +42,7 @@ static struct {
 	uint8_t* write;
 	uint8_t* ioRead;
 	uint8_t* ioWrite;
+	uint8_t* recheck;
 } routine;
 
 static void flush(const uint8_t* start, const uint8_t* end) {
@@ -162,6 +163,15 @@ bool backendInit(struct Jit* jit) {
 	jit->missRoutine = e.p;
 	storeAll(&e);
 	restoreHost(&e, EXIT_LOOKUP);
+
+	// A block entered (at x2) whose map shows something else: through the lookup table to the pc
+	// in w1, or out if the table has that block too
+	routine.recheck = e.p;
+	aLdrX(&e, TMP, X_JIT, JIT(lookup));
+	aLdst(&e, L_LDRX, TMP, TMP, 1, L_UXTW | 0x1000);
+	aDp(&e, A_SUBS | W64, ZR, TMP, 2, S_LSL, 0);
+	aBcond(&e, C_EQ, jit->missRoutine);
+	aBr(&e, TMP);
 
 	// A direct jump not linked yet: its target in w1, the link in x2
 	routine.link = e.p;
@@ -1150,6 +1160,17 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	c->e = (struct Emitter) { jit->codeNext, jit->codeNext, jit->codeEnd };
 	c->nz = W_NZ;
 	block->entry = c->e.p;
+	uint8_t* wrongMap[2] = { NULL, NULL };
+	if (block->checked) {
+		unsigned chunk[2] = { block->pc >> JIT_CHUNK_SHIFT, (block->end - 1) >> JIT_CHUNK_SHIFT };
+		uintptr_t map[2] = { block->mapFirst, block->mapLast };
+		for (int i = 0; i < 1 + (chunk[1] != chunk[0]); i++) {
+			aLdrX(&c->e, 2, X_JIT, (unsigned) (offsetof(struct Jit, rmap) + chunk[i] * sizeof(uintptr_t)));
+			aMovImm64(&c->e, 3, map[i]);
+			aDp(&c->e, A_SUBS | W64, ZR, 2, 3, S_LSL, 0);
+			wrongMap[i] = aBcond(&c->e, C_NE, NULL);
+		}
+	}
 	bool open = false;
 	int d = -1;
 	for (int i = 0; i < count; i++) {
@@ -1177,6 +1198,16 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	}
 	for (int k = 0; k < c->coldCount; k++) {
 		emitCold(c, &c->cold[k]);
+	}
+	if (wrongMap[0]) {
+		for (int i = 0; i < 2; i++) {
+			if (wrongMap[i]) {
+				patchHere(&c->e, wrongMap[i]);
+			}
+		}
+		aMovImm(&c->e, 1, block->pc);
+		aMovImm64(&c->e, 2, (uint64_t) (uintptr_t) block->entry);
+		aB(&c->e, routine.recheck);
 	}
 	bool fits = c->e.p <= c->e.end;
 	if (fits) {
