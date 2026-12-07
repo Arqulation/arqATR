@@ -241,7 +241,7 @@ struct A8 {
 	bool jitOpen;
 	// What the map mode playfield was last made from: the lines of a row make the same one
 	uint8_t pfKey[52];
-	bool pfKeyed;
+	bool pfKeyed, pfBlank;
 	// The DMA maps of the last few kinds of line
 	struct DmaLine {
 		uint8_t key[12], dma[116], name[116], chr[116];

@@ -383,7 +383,35 @@ static uint8_t glyphAt(struct A8* a, int i, uint16_t address) {
 // character) PF3 for its 11 pixels
 static uint8_t fourColours[2][256][4];
 
+// The 20 column text modes' registers for each row of a glyph in each of the four colours
+static uint8_t oneColour[4][256][8];
+// The map modes' registers for a byte: four pixels of two bits over 4, 8 or 16 colour clocks, or
+// eight of one bit over 8
+static uint8_t mapFour4[256][4], mapFour8[256][8], mapFour16[256][16], mapTwo8[256][8];
+
 static void fourColourTable(void) {
+	for (int byte = 0; byte < 256; byte++) {
+		for (int k = 0; k < 16; k++) {
+			uint8_t v = byte >> (6 - (k / 4) * 2) & 3;
+			mapFour16[byte][k] = v ? COLPF0 + v - 1 : COLBK;
+		}
+		for (int k = 0; k < 8; k++) {
+			uint8_t v = byte >> (6 - (k / 2) * 2) & 3;
+			mapFour8[byte][k] = v ? COLPF0 + v - 1 : COLBK;
+			mapTwo8[byte][k] = byte >> (7 - k) & 1 ? COLPF0 : COLBK;
+		}
+		for (int k = 0; k < 4; k++) {
+			uint8_t v = byte >> (6 - k * 2) & 3;
+			mapFour4[byte][k] = v ? COLPF0 + v - 1 : COLBK;
+		}
+	}
+	for (int colour = 0; colour < 4; colour++) {
+		for (int glyph = 0; glyph < 256; glyph++) {
+			for (int k = 0; k < 8; k++) {
+				oneColour[colour][glyph][k] = glyph >> (7 - k) & 1 ? COLPF0 + colour : COLBK;
+			}
+		}
+	}
 	for (int inverse = 0; inverse < 2; inverse++) {
 		for (int glyph = 0; glyph < 256; glyph++) {
 			for (int k = 0; k < 4; k++) {
@@ -413,7 +441,11 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 	// first line fetched nothing shows what an earlier one left there
 	static const uint8_t scale[4] = { 0, 4, 5, 6 };
 	int shown = modeBytes[mode] * scale[(n->instruction & 0x10) && width < 3 ? width + 1 : width] / 5;
+	if (pf == &a->pf && (mode < 2 || !width) && a->pfBlank) {
+		return;
+	}
 	if (pf == &a->pf) {
+		a->pfBlank = mode < 2 || !width;
 		bool map = mode >= 8 && width;
 		uint8_t key[sizeof(a->pfKey)] = { n->instruction, (uint8_t) width, n->hscrol, (uint8_t) shown };
 		if (map) {
@@ -445,12 +477,58 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 	// Colour clocks per byte
 	int perByte = mode == 2 || mode == 3 || mode == 4 || mode == 5 || mode == 13 || mode == 14 || mode == 15 ? 4
 		: mode == 8 ? 16 : 8;
+	if (mode >= 4 && mode <= 14) {
+		// The modes without high resolution: each byte's (or glyph row's) registers from a table
+		int row = mode == 5 || mode == 7 ? line >> 1 : line;
+		if (n->chactl & 4) {
+			row = 7 - row;
+		}
+		uint16_t base = (uint16_t) (((n->chbase & (mode <= 5 ? 0xFC : 0xFE)) << 8) + (row & 7));
+		for (int i = 0; i < shown; i++) {
+			uint8_t byte = n->row[i];
+			int x = data + i * perByte;
+			const uint8_t* regs;
+			switch (mode) {
+			case 4:
+			case 5:
+				regs = fourColours[byte >> 7][glyphAt(a, i, base + (byte & 0x7F) * 8)];
+				break;
+			case 6:
+			case 7:
+				regs = oneColour[byte >> 6][glyphAt(a, i, base + (byte & 0x3F) * 8)];
+				break;
+			case 8:
+				regs = mapFour16[byte];
+				break;
+			case 10:
+				regs = mapFour8[byte];
+				break;
+			case 13:
+			case 14:
+				regs = mapFour4[byte];
+				break;
+			default:
+				regs = mapTwo8[byte];
+				break;
+			}
+			if (x >= from && x + perByte <= to && x + perByte <= 228) {
+				copyClocks(&pf->reg[x], regs, perByte);
+				continue;
+			}
+			for (int k = 0; k < perByte; k++) {
+				if (x + k >= from && x + k < to && x + k < 228) {
+					pf->reg[x + k] = regs[k];
+				}
+			}
+		}
+		return;
+	}
 	for (int i = 0; i < shown; i++) {
 		uint8_t byte = n->row[i];
 		int x = data + i * perByte;
-		// Each mode gives a colour register per colour clock, in pixels of 1, 2 or 4 clocks
-		uint8_t regs[16];
-		uint8_t fine[16];
+		// The high resolution modes: four colour clocks of PF2, each with two half-clock pixels
+		uint8_t regs[4];
+		uint8_t fine[4];
 		if (pf->hiresLine) {
 			memset(fine, 0, sizeof(fine));
 		}
@@ -490,52 +568,6 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 			}
 			break;
 		}
-		case 4:
-		case 5: {
-			// 40 column text in four colours; the top bit swaps PF2 for PF3
-			int row = mode == 5 ? line >> 1 : line;
-			if (n->chactl & 4) {
-				row = 7 - row;
-			}
-			uint8_t glyph = glyphAt(a, i, ((n->chbase & 0xFC) << 8) + (byte & 0x7F) * 8 + (row & 7));
-			memcpy(regs, fourColours[byte >> 7][glyph], 4);
-			break;
-		}
-		case 6:
-		case 7: {
-			// 20 column text: the top two bits pick the colour
-			int row = mode == 7 ? line >> 1 : line;
-			if (n->chactl & 4) {
-				row = 7 - row;
-			}
-			uint8_t glyph = glyphAt(a, i, ((n->chbase & 0xFE) << 8) + (byte & 0x3F) * 8 + (row & 7));
-			for (int k = 0; k < 8; k++) {
-				regs[k] = glyph >> (7 - k) & 1 ? COLPF0 + (byte >> 6) : COLBK;
-			}
-			break;
-		}
-		case 8:
-		case 10:
-		case 13:
-		case 14: {
-			// Four colours: four pixels of two bits
-			int clocks = perByte / 4;
-			for (int k = 0; k < perByte; k++) {
-				uint8_t v = byte >> (6 - (k / clocks) * 2) & 3;
-				regs[k] = v ? COLPF0 + v - 1 : COLBK;
-			}
-			break;
-		}
-		case 9:
-		case 11:
-		case 12: {
-			// Two colours: eight pixels of one bit
-			int clocks = perByte / 8;
-			for (int k = 0; k < perByte; k++) {
-				regs[k] = byte >> (7 - k / clocks) & 1 ? COLPF0 : COLBK;
-			}
-			break;
-		}
 		default:
 			// Mode F: eight high resolution pixels
 			for (int k = 0; k < 4; k++) {
@@ -545,16 +577,16 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 			break;
 		}
 		// The GTIA modes read the same bits four at a time
-		if (x >= from && x + perByte <= to && x + perByte <= 228) {
-			copyClocks(&pf->reg[x], regs, perByte);
+		if (x >= from && x + 4 <= to && x + 4 <= 228) {
+			memcpy(&pf->reg[x], regs, 4);
 			if (pf->hiresLine) {
-				copyClocks(&pf->hires[x], fine, perByte);
+				memcpy(&pf->hires[x], fine, 4);
 				pf->value[x] = pf->value[x + 1] = byte >> 4;
 				pf->value[x + 2] = pf->value[x + 3] = byte & 15;
 			}
 			continue;
 		}
-		for (int k = 0; k < perByte; k++) {
+		for (int k = 0; k < 4; k++) {
 			int at = x + k;
 			if (at >= from && at < to && at < 228) {
 				pf->reg[at] = regs[k];
@@ -2089,6 +2121,7 @@ static void power(struct A8* a) {
 	memset(&a->antic, 0, sizeof(a->antic));
 	memset(&a->gtia, 0, sizeof(a->gtia));
 	a->pfKeyed = false;
+	a->pfBlank = false;
 	pokeyReset(&a->pokey);
 	a->antic.nmist = 0x1F;
 	a->cycle = 0;
@@ -2519,6 +2552,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	// Older states have padding there
 	a->pokey.irqLater = 0;
 	a->pfKeyed = false;
+	a->pfBlank = false;
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);
