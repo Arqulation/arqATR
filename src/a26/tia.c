@@ -487,8 +487,19 @@ static void startTable(void) {
 // How many of the coming clocks only the playfield draws: no object is drawing, moving or about
 // to start, no write is waiting, and the sound and the line's end are further on
 static int quietClocks(const struct Tia* t, int clocks) {
-	if (t->hblank || t->queued || t->movement || t->p[0].rendering || t->p[1].rendering || t->m[0].rendering
-		|| t->m[1].rendering || t->bl.rendering) {
+	if (t->queued || t->movement) {
+		return 0;
+	}
+	if (t->hblank) {
+		// Blanking: nothing moves, so the objects' outputs and collisions stay as they are, up to
+		// the line's start, the sound's phases and blanking's end
+		int h = t->hctr, end = h <= 9 ? 9 : h <= 37 ? 37 : TIA_HBLANK - 1;
+		if (!h || h >= end) {
+			return 0;
+		}
+		return clocks < end - h ? clocks : end - h;
+	}
+	if (t->p[0].rendering || t->p[1].rendering || t->m[0].rendering || t->m[1].rendering || t->bl.rendering) {
 		return 0;
 	}
 	int n = clocks < TIA_LINE - 1 - t->hctr ? clocks : TIA_LINE - 1 - t->hctr;
@@ -511,6 +522,17 @@ static int quietClocks(const struct Tia* t, int clocks) {
 
 static void quiet(struct A26* a, int n) {
 	struct Tia* t = &a->tia;
+	if (t->hblank) {
+		playerOutput(t, 0);
+		playerOutput(t, 1);
+		if (!t->vblank) {
+			collide(t);
+		}
+		t->hctr += n;
+		t->clock += n;
+		t->frameClock += n;
+		return;
+	}
 	t->p[0].on = t->p[1].on = t->m[0].on = t->m[1].on = t->bl.on = false;
 	uint8_t* line = t->line < A26_MAX_LINES ? a->lines[t->line] : NULL;
 	int x = t->hctr - TIA_HBLANK - t->hctrDelta;
