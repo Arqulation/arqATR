@@ -528,12 +528,11 @@ static void scan(struct Pokey* p, uint32_t cycles) {
 
 // The counting owed for the quiet cycles gone by; a counter waiting out its borrow doesn't count,
 // and every wait that was under way is that many cycles shorter
-static void pay(struct Pokey* p) {
+static void payWith(struct Pokey* p, uint8_t lazyMask) {
 	if (!p->owedCycles) {
 		return;
 	}
 	uint32_t const cycles = p->owedCycles;
-	uint8_t const lazyMask = lazyChannels(p);
 	if (lazyMask && !p->fast) {
 		payLazy(p, lazyMask, cycles);
 	}
@@ -577,15 +576,21 @@ static void pay(struct Pokey* p) {
 	p->owedCycles = 0;
 }
 
+static void pay(struct Pokey* p) {
+	if (p->owedCycles) {
+		payWith(p, lazyChannels(p));
+	}
+}
+
 // The cycles to come before a counter runs out or a wait under way ends, which run quiet with the
 // counting owed; and those before a timer interrupt could be raised (the serial interrupts and
 // two-tone are left to the quiet cycles)
-static void quietCycles(const struct Pokey* p, uint16_t* quietOut, uint16_t* irqOut) {
+static void quietCycles(const struct Pokey* p, uint8_t lazyMask, uint16_t* quietOut, uint16_t* irqOut) {
 	if ((p->skctl & 3) == 0 && p->shutOff < 16) {
 		*quietOut = *irqOut = 0;
 		return;
 	}
-	uint8_t const quietMask = ~lazyChannels(p) & 15;
+	uint8_t const quietMask = ~lazyMask & 15;
 	uint8_t irqMask = 0;
 	bool const irqOwn = !(p->irqen & 0x18) && !(p->skctl & 8);
 	if (irqOwn) {
@@ -647,7 +652,9 @@ static void quietCycles(const struct Pokey* p, uint16_t* quietOut, uint16_t* irq
 }
 
 void pokeyFullCycle(struct Pokey* p) {
-	pay(p);
+	// Nothing in a cycle changes which channels are lazy
+	uint8_t const lazyMask = lazyChannels(p);
+	payWith(p, lazyMask);
 	bool base = false;
 	if ((p->skctl & 3) == 0) {
 		// Init mode: the 64 kHz and 15 kHz clocks stop (the 1.79 MHz timers run on), and the
@@ -738,7 +745,7 @@ void pokeyFullCycle(struct Pokey* p) {
 		}
 		reloaded |= 0x0C;
 	}
-	uint8_t const still = p->fast ? lazyChannels(p) : 0;
+	uint8_t const still = p->fast ? lazyMask : 0;
 	for (int i = 0; i < 4; i++) {
 		bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
 		bool fast = i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
@@ -791,7 +798,7 @@ void pokeyFullCycle(struct Pokey* p) {
 		p->irqst &= ~0x08;
 	}
 	uint16_t irq;
-	quietCycles(p, &p->quiet, &irq);
+	quietCycles(p, lazyMask, &p->quiet, &irq);
 	p->irqLater = irq > p->quiet ? irq - p->quiet : 0;
 }
 
