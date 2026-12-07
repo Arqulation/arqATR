@@ -56,31 +56,38 @@ enum { DEVICE_JOYSTICK, DEVICE_PADDLES, DEVICE_KEYPAD, DEVICE_DRIVING, DEVICE_GE
 #define DEVICE(n) RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, (n))
 static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
+static struct retro_core_option_v2_category optionCategories[] = {
+	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
+	{ "input", "Input", "What is plugged into the 2600's ports, and how the paddles turn." },
+	{ "media", "Media and Saves", "The cartridge in the slot." },
+	{ NULL, NULL, NULL },
+};
+
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_atr_mode", "Mode", NULL,
 		"Exact follows the consoles clock for clock. Balanced is faster: its timing can be a frame or so "
 		"out, so a game's demo may play differently. Fast is fastest; its differences are too small to see "
 		"or hear. Saved states load in any mode.",
-		NULL, NULL, { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
+		NULL, "system", { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
 	{ "arq_atr_region", "Region", NULL, "The TV standard. Auto goes by the file's name and header, and on the 2600 by how many lines the game draws.",
-		NULL, NULL, { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_bios", "Use the Lynx boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 starts its games as its BIOS would leave them, without one.",
-		NULL, NULL, { { "enabled", NULL }, { "disabled", NULL }, { NULL, NULL } }, "enabled" },
-	{ "arq_atr_a26_left", "2600 left controller (restart)", NULL, "What is plugged into the 2600's left port. Auto goes by the game.",
-		NULL, NULL, { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_a26_right", "2600 right controller (restart)", NULL, "What is plugged into the 2600's right port. Auto goes by the game.",
-		NULL, NULL, { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_paddle", "2600 paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
-		NULL, NULL, { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
-	{ "arq_atr_a8_machine", "Atari 8-bit computer (restart)", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Needs ATARIXL.ROM, or ATARIOSB.ROM for the 800, in the system folder.",
-		NULL, NULL, { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
-	{ "arq_atr_a8_basic", "Atari 8-bit BASIC (restart)", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM.",
-		NULL, NULL, { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_a52_chips", "5200 16K cartridge (restart)", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code.",
-		NULL, NULL, { { "auto", "Auto" }, { "1", "One 16K chip" }, { "2", "Two 8K chips" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
+	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Needs ATARIXL.ROM, or ATARIOSB.ROM for the 800, in the system folder. Applies on Restart.",
+		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
+	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
+	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 starts its games as its BIOS would leave them, without one.",
+		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_atr_a26_left", "2600 Left Controller", NULL, "What is plugged into the 2600's left port. Auto goes by the game. Applies on Restart.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
+	{ "arq_atr_a26_right", "2600 Right Controller", NULL, "What is plugged into the 2600's right port. Auto goes by the game. Applies on Restart.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
+	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
+		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
+	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies on Restart.",
+		NULL, "media", { { "auto", "Auto" }, { "1", "One 16K chip" }, { "2", "Two 8K chips" }, { NULL, NULL } }, "auto" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
-static struct retro_core_options_v2 options = { NULL, optionDefinitions };
+static struct retro_core_options_v2 options = { optionCategories, optionDefinitions };
 
 // The consoles ask for their options by their own names; "auto" is no value
 static const char* coreOption(const char* key) {
