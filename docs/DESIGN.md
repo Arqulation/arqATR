@@ -58,8 +58,8 @@ results as the interpreter, which Exact keeps. Every console uses it. On the 260
 cartridge board but DPC+, whose fast fetch turns any `LDA #` into a register read. Board addresses
 that do more than give a byte (hotspots, RAM write ports, the bus a board watches) are left to the
 console, and so is code where the board waits on the next access (the Supercharger's write, FE's
-stack watch). A game goes back to the interpreter for a while after a frame in which it switched
-banks very often or ran mostly there anyway.
+stack watch). A game goes back to the interpreter for a while after a frame that ran mostly there
+anyway.
 
 - An instruction's ticks come from the interpreter: `trace.c` runs it on a bus that only records,
   so compiled code counts each access as the interpreter makes it, the Lynx's cheaper fetches
@@ -69,7 +69,9 @@ banks very often or ran mostly there anyway.
   that change whether one is taken (CLI, SEI, PLP, RTI, BRK).
 - A write to bytes that code was compiled from throws that code away. An operand a game keeps
   rewriting is read from memory as its instruction runs.
-- Code from a bank that is switched out is kept, links and all, for when the bank comes back.
+- Code from memory that has been switched before checks the map as it is entered, so a bank
+  switch only changes the map. Other code from a bank that is switched out is kept, links and
+  all, for when the bank comes back.
 - An access outside the plain RAM, when it is the instruction's last, calls the console's own
   read or write at the tick it happens. Other instructions that reach outside the RAM run on the
   interpreter.
