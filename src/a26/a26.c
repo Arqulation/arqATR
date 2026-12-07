@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a26.h"
 
+#include "cpu/jit.h"
+
 #include <ctype.h>
 #include <stddef.h>
 #include <math.h>
@@ -20,6 +22,13 @@ static inline void tiaCatchUp(struct A26* a) {
 		int clocks = a->tiaOwed * 3;
 		a->tiaOwed = 0;
 		tiaClocks(a, clocks);
+	}
+}
+
+// At a line's end, where the frame can end
+static inline void lineCheck(struct A26* a) {
+	if (a->tiaOwed * 3 >= TIA_LINE - a->tia.hctr) {
+		tiaCatchUp(a);
 	}
 }
 
@@ -95,6 +104,129 @@ static inline void busWrite(struct A26* a, uint16_t address, uint8_t value) {
 #define M6502_NAME(x) a26Cpu##x
 #define M6502_CMOS 0
 #include "cpu/m6502.inc"
+
+// --- The recompiler's view of the 2600
+
+// The machine caught up with the recompiler's clock: the RIOT's timer and the TIA are owed the cycles
+static void jitSync(struct A26* a) {
+	uint32_t cycles = (uint32_t) (a->ticks - a->done);
+	a->done = a->ticks;
+	riotClocks(&a->riot, cycles);
+	a->tiaOwed = (uint16_t) (a->tiaOwed + cycles);
+}
+
+// RAM, and each mapped mirror of the cartridge where its reads are plain
+static void jitMapAt(struct A26* a, unsigned chunk) {
+	unsigned address = chunk << JIT_CHUNK_SHIFT & 0x1FFF;
+	uint8_t* ram = NULL;
+	const uint8_t* read = NULL;
+	bool rom = false;
+	if (!(address & 0x1000)) {
+		if ((address & 0x80) && !(address & 0x200)) {
+			ram = a->riot.ram + (address & 0x7F);
+		}
+	} else if (a->jitMirrors >> (chunk >> 7) & 1) {
+		read = a26CartChunk(a, address & 0x0FFF, &rom);
+	}
+	jitMapChunk(a->jit, chunk, ram ? ram : read, ram, rom);
+}
+
+static void jitMapMirror(struct A26* a, unsigned mirror) {
+	for (unsigned k = 64; k < 128; k++) {
+		jitMapAt(a, mirror * 128 + k);
+	}
+}
+
+// The cartridge's mirrors mapped again when its banks changed
+static void jitCart(struct A26* a) {
+	const struct A26Cart* c = &a->cart;
+	if (a->jitSlice[0] == c->slice[0] && a->jitSlice[1] == c->slice[1] && a->jitSlice[2] == c->slice[2]
+		&& a->jitSlice[3] == c->slice[3] && a->jitRamOn == c->ramOn && a->jitRamPage == c->ramPage) {
+		return;
+	}
+	a->jitRemaps++;
+	memcpy(a->jitSlice, c->slice, sizeof(c->slice));
+	a->jitRamOn = c->ramOn;
+	a->jitRamPage = c->ramPage;
+	for (unsigned mirror = 0; mirror < 8; mirror++) {
+		if (a->jitMirrors >> mirror & 1) {
+			jitMapMirror(a, mirror);
+		}
+	}
+}
+
+// One instruction on the interpreter, in Balanced and Fast
+static void jitStep(struct A26* a) {
+	jitSync(a);
+	a26CpuStep(a, &a->cpu);
+	lineCheck(a);
+	jitCart(a);
+}
+
+static void jitStepAt(void* console) {
+	jitStep(console);
+}
+
+static uint8_t jitRead(void* console, uint16_t address) {
+	struct A26* a = console;
+	jitSync(a);
+	uint8_t value = busRead(a, address);
+	a->done = ++a->ticks;
+	jitCart(a);
+	return value;
+}
+
+static void jitWrite(void* console, uint16_t address, uint8_t value) {
+	struct A26* a = console;
+	jitSync(a);
+	busWrite(a, address, value);
+	a->done = ++a->ticks;
+	jitCart(a);
+}
+
+// The TIA catches up at each line's end; WSYNC's hold and the frame's end leave compiled code
+static uint64_t jitDue(void* console, bool* leave) {
+	struct A26* a = console;
+	jitSync(a);
+	lineCheck(a);
+	*leave = a->frameDone || a->wsync;
+	return a->ticks + (uint64_t) ((TIA_LINE - a->tia.hctr + 2) / 3 - a->tiaOwed);
+}
+
+static void jitMapAll(struct A26* a) {
+	const struct A26Cart* c = &a->cart;
+	memcpy(a->jitSlice, c->slice, sizeof(c->slice));
+	a->jitRamOn = c->ramOn;
+	a->jitRamPage = c->ramPage;
+	for (unsigned chunk = 0; chunk < JIT_CHUNKS; chunk++) {
+		jitMapAt(a, chunk);
+	}
+}
+
+static void jitStart(struct A26* a) {
+	if (!a26CartJitOk(a)) {
+		return;
+	}
+	struct JitConsole io = {
+		.console = a,
+		.cpu = &a->cpu,
+		.ticks = &a->ticks,
+		.cmos = 0,
+		.accessTicks = 1,
+		.open = &a->jitOpen,
+		.bus = &a->bus,
+		.step = jitStepAt,
+		.due = jitDue,
+		.read = jitRead,
+		.write = jitWrite,
+	};
+	a->done = a->ticks;
+	a->jitMirrors = 0;
+	a->jit = jitCreate(&io);
+	if (a->jit) {
+		jitMapAll(a);
+	}
+}
 
 // The TIA's colours: 16 hues of the colour subcarrier's phase at 8 brightnesses. PAL's hues
 // alternate sides of the colour wheel, and its first and last two are grey.
@@ -275,6 +407,7 @@ static void destroy(void* console) {
 		fprintf(stderr, "board %s, %d lines, %s%s\n", a26CartName(a), a->lastLines, a->pal ? "PAL" : "NTSC",
 			a->cpu.jammed ? ", CPU jammed" : "");
 	}
+	jitDestroy(a->jit);
 	free(a->romCopy);
 	free(a);
 }
@@ -299,16 +432,45 @@ static void run(void* console, const struct AtrInput* input) {
 	if (trace < 0) {
 		trace = getenv("ATR_TRACE") ? atoi(getenv("ATR_TRACE")) : 0;
 	}
+	if (atrMode == ATR_EXACT || trace) {
+		jitDestroy(a->jit);
+		a->jit = NULL;
+	} else if (!a->jit) {
+		jitStart(a);
+	} else if (!a->jitRest) {
+		jitCart(a);
+	}
 	while (!a->frameDone && guard++ < 200000) {
 		if (trace > 0) {
 			trace--;
 			fprintf(stderr, "%04X a%02X x%02X y%02X s%02X p%02X line %d h%d\n", a->cpu.pc, a->cpu.a, a->cpu.x,
 				a->cpu.y, a->cpu.s, a->cpu.p, a->tia.line, a->tia.hctr);
 		}
-		a26CpuStep(a, &a->cpu);
-		if (a->tiaOwed * 3 >= TIA_LINE - a->tia.hctr) {
-			tiaCatchUp(a);
+		if (a->jit && !a->jitRest && !a->cpu.jammed) {
+			if (!a->wsync && jitRun(a->jit)) {
+				continue;
+			}
+			// Code in a mirror of the cartridge not mapped yet maps it
+			unsigned mirror = a->cpu.pc >> 13;
+			if (!a->wsync && (a->cpu.pc & 0x1000) && !(a->jitMirrors >> mirror & 1)) {
+				a->jitMirrors |= (uint8_t) (1 << mirror);
+				jitMapMirror(a, mirror);
+				continue;
+			}
+			jitStep(a);
+			continue;
 		}
+		a26CpuStep(a, &a->cpu);
+		lineCheck(a);
+	}
+	if (a->jit) {
+		jitSync(a);
+		if (a->jitRest) {
+			a->jitRest--;
+		} else if (a->jitRemaps > 4) {
+			a->jitRest = 60;
+		}
+		a->jitRemaps = 0;
 	}
 	tiaCatchUp(a);
 	int lines = a->lastLines;
@@ -390,6 +552,11 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->cart.rom = rom;
 	a->tiaOwed = 0;
 	memset(a->rowKept, 0, sizeof(a->rowKept));
+	if (a->jit) {
+		jitFlush(a->jit);
+		a->done = a->ticks;
+		jitMapAll(a);
+	}
 	return true;
 }
 

@@ -937,6 +937,65 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 	return romAt(c, at);
 }
 
+bool a26CartJitOk(const struct A26* a) {
+	switch (a->cart.scheme) {
+	case B_2K:
+	case B_4K:
+	case B_F8:
+	case B_F6:
+	case B_F4:
+	case B_FA:
+	case B_FA2:
+	case B_E0:
+	case B_E7:
+	case B_CV:
+	case B_F0:
+	case B_EF:
+	case B_DF:
+	case B_BF:
+	case B_32IN1:
+		return !(a->cart.size & 63);
+	default:
+		return false;
+	}
+}
+
+const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom) {
+	const struct A26Cart* c = &a->cart;
+	*rom = false;
+	// The hotspots: BF's are in the 64 bytes before the last, the others' in the last
+	bool plain = c->scheme == B_2K || c->scheme == B_4K || c->scheme == B_CV || c->scheme == B_32IN1;
+	if (!plain && (at & 0xFC0) == (c->scheme == B_BF ? 0xF80 : 0xFC0)) {
+		return NULL;
+	}
+	if (c->superchip && at < 0x100) {
+		return at < 0x80 ? NULL : c->ram + (at & 0x7F);
+	}
+	switch (c->scheme) {
+	case B_FA:
+	case B_FA2:
+		if (at < 0x200) {
+			return at < 0x100 ? NULL : c->ram + (at & 0xFF);
+		}
+		break;
+	case B_CV:
+		if (at < 0x800) {
+			return at < 0x400 ? c->ram + at : NULL;
+		}
+		break;
+	case B_E7:
+		if (c->ramOn && at < 0x800) {
+			return at < 0x400 ? NULL : c->ram + (at & 0x3FF);
+		}
+		if (at >= 0x800 && at < 0xA00) {
+			return at < 0x900 ? NULL : c->ram + 1024 + c->ramPage * 256 + (at & 0xFF);
+		}
+		break;
+	}
+	*rom = true;
+	return c->rom + romOffset(c, at);
+}
+
 void a26CartWrite(struct A26* a, uint16_t address, uint8_t value) {
 	struct A26Cart* c = &a->cart;
 	uint16_t at = address & 0x0FFF;

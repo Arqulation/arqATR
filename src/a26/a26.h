@@ -163,6 +163,19 @@ struct A26 {
 	// Not saved (states end before here): the colour numbers each row of pixels was last made from
 	bool rowKept[A26_MAX_LINES];
 	uint8_t rowColours[A26_MAX_LINES][TIA_WIDTH];
+	// The recompiler (Balanced and Fast): its clock and how far the machine has run, in CPU cycles,
+	// the mirrors of the cartridge it has mapped (one per 8K) and the banks they were mapped with
+	struct Jit* jit;
+	uint64_t ticks, done;
+	bool jitOpen;
+	uint8_t jitMirrors;
+	uint32_t jitSlice[4];
+	bool jitRamOn;
+	uint8_t jitRamPage;
+	// Remapping costs more than compiled code saves in a game that switches banks often: the frames
+	// left on the interpreter, and the remaps in this frame
+	uint8_t jitRest;
+	uint16_t jitRemaps;
 };
 
 // tia.c
@@ -185,6 +198,11 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven);
 void a26CartWrite(struct A26* a, uint16_t address, uint8_t value);
 // Called for accesses below $1000 too: some boards watch the whole bus
 void a26CartWatch(struct A26* a, uint16_t address, uint8_t value);
+// The recompiler's view (Balanced and Fast): whether every access that does more than read or write
+// a byte is one of the cartridge's own, and where the 64 bytes at a cartridge address (a multiple of
+// 64 below $1000) can be read straight from: ROM (*rom set), a RAM's read port, or NULL
+bool a26CartJitOk(const struct A26* a);
+const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom);
 const char* a26CartName(const struct A26* a);
 // Starts a game that needs no reset vector (a Supercharger load); false for any other
 bool a26CartStart(struct A26* a);
