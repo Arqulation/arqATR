@@ -172,16 +172,24 @@ struct A26 {
 	uint32_t jitSlice[4];
 	bool jitRamOn;
 	uint8_t jitRamPage;
-	// Remapping costs more than compiled code saves in a game that switches banks often: the frames
-	// left on the interpreter, and the remaps in this frame
+	// Remapping costs more than compiled code saves in a game that switches banks very often, and so
+	// does going in and out of compiled code in one that runs much on the interpreter anyway: the
+	// frames left on the interpreter, and this frame's remaps and instructions on the interpreter
 	uint8_t jitRest;
 	uint16_t jitRemaps;
+	uint32_t jitSlow;
+	// The Supercharger's control register the mirrors were mapped with
+	uint8_t jitControl;
 	// Bus accesses, and the DPC's music: the accesses its clock has counted, and where the TIA's
 	// catching up started (its first access and clock) or that it is in a WSYNC hold
 	uint32_t accesses, dpcApplied, dpcBase, dpcClockStart;
 	bool dpcHold;
 	// A WSYNC hold compiled code ran ended the frame: the next instruction is still this frame's
 	bool jitOneMore;
+	// The 64-byte chunks of the 64K code is compiled from, and whether banks may have changed since
+	// the mirrors were last mapped (the interpreter ran outside them)
+	uint8_t jitCode[128];
+	bool jitStale;
 };
 
 // tia.c
@@ -204,11 +212,17 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven);
 void a26CartWrite(struct A26* a, uint16_t address, uint8_t value);
 // Called for accesses below $1000 too: some boards watch the whole bus
 void a26CartWatch(struct A26* a, uint16_t address, uint8_t value);
-// The recompiler's view (Balanced and Fast): whether every access that does more than read or write
-// a byte is one of the cartridge's own, and where the 64 bytes at a cartridge address (a multiple of
-// 64 below $1000) can be read straight from: ROM (*rom set), a RAM's read port, or NULL
+// The recompiler's view (Balanced and Fast): whether it can run the board, and where the 64 bytes at
+// a cartridge address (a multiple of 64 below $1000) can be read straight from: memory code may be
+// compiled from (*rom set), a RAM's read port, or NULL
 bool a26CartJitOk(const struct A26* a);
 const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom);
+// Whether the board watches accesses to an address in the RIOT's RAM
+bool a26CartSeesRam(const struct A26* a, uint16_t address);
+// The Supercharger wrote its RAM: the byte at host, at a cartridge address (below $1000)
+void a26JitWrote(struct A26* a, uint16_t at, const uint8_t* host);
+// Whether the board waits on the very next access (the interpreter then runs until it doesn't)
+bool a26CartWaits(const struct A26* a);
 // The DPC's music clock, which counts bus accesses, caught up to the one numbered to (a->accesses)
 void a26CartSync(struct A26* a, uint32_t to);
 const char* a26CartName(const struct A26* a);

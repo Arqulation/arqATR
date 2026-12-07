@@ -139,13 +139,14 @@ static void jitMapAt(struct A26* a, unsigned chunk) {
 	const uint8_t* read = NULL;
 	bool rom = false;
 	if (!(address & 0x1000)) {
-		if ((address & 0x80) && !(address & 0x200)) {
+		if ((address & 0x80) && !(address & 0x200) && !a26CartSeesRam(a, (uint16_t) address)) {
 			ram = a->riot.ram + (address & 0x7F);
 		}
 	} else if (a->jitMirrors >> (chunk >> 7) & 1) {
 		read = a26CartChunk(a, address & 0x0FFF, &rom);
 	}
 	jitMapChunk(a->jit, chunk, ram ? ram : read, ram, rom);
+	a->jitCode[chunk >> 3] = (uint8_t) ((a->jitCode[chunk >> 3] & ~(1 << (chunk & 7))) | (read && rom) << (chunk & 7));
 }
 
 static void jitMapMirror(struct A26* a, unsigned mirror) {
@@ -157,23 +158,46 @@ static void jitMapMirror(struct A26* a, unsigned mirror) {
 // The cartridge's mirrors mapped again when its banks changed
 static void jitCart(struct A26* a) {
 	const struct A26Cart* c = &a->cart;
-	if (a->jitSlice[0] == c->slice[0] && a->jitSlice[1] == c->slice[1] && a->jitSlice[2] == c->slice[2]
-		&& a->jitSlice[3] == c->slice[3] && a->jitRamOn == c->ramOn && a->jitRamPage == c->ramPage) {
+	// Which 1K slices to map again: those that moved, or all four when RAM was switched
+	unsigned moved = 0;
+	for (int i = 0; i < 4; i++) {
+		moved |= (unsigned) (a->jitSlice[i] != c->slice[i]) << i;
+	}
+	if (a->jitRamOn != c->ramOn || a->jitRamPage != c->ramPage || a->jitControl != c->arControl) {
+		moved = 15;
+	}
+	if (!moved) {
 		return;
 	}
 	a->jitRemaps++;
 	memcpy(a->jitSlice, c->slice, sizeof(c->slice));
 	a->jitRamOn = c->ramOn;
 	a->jitRamPage = c->ramPage;
+	a->jitControl = c->arControl;
 	for (unsigned mirror = 0; mirror < 8; mirror++) {
 		if (a->jitMirrors >> mirror & 1) {
-			jitMapMirror(a, mirror);
+			for (unsigned k = 64; k < 128; k++) {
+				if (moved >> ((k - 64) >> 4) & 1) {
+					jitMapAt(a, mirror * 128 + k);
+				}
+			}
+		}
+	}
+}
+
+void a26JitWrote(struct A26* a, uint16_t at, const uint8_t* host) {
+	for (unsigned mirror = 0; mirror < 8; mirror++) {
+		if (a->jitMirrors >> mirror & 1) {
+			// The byte may be in either half
+			jitForget(a->jit, (uint16_t) (mirror * 0x2000 + 0x1000 + (at & 0x7FF)), host);
+			jitForget(a->jit, (uint16_t) (mirror * 0x2000 + 0x1800 + (at & 0x7FF)), host);
 		}
 	}
 }
 
 // One instruction on the interpreter, in Balanced and Fast
 static void jitStep(struct A26* a) {
+	a->jitSlow++;
 	jitSync(a);
 	a26CpuStep(a, &a->cpu);
 	lineCheck(a);
@@ -216,7 +240,7 @@ static uint64_t jitDue(void* console, bool* leave) {
 	struct A26* a = console;
 	jitSync(a);
 	lineCheck(a);
-	*leave = a->frameDone || a->wsync;
+	*leave = a->frameDone || a->wsync || a26CartWaits(a);
 	return a->ticks + (uint64_t) ((TIA_LINE - a->tia.hctr + 2) / 3 - a->tiaOwed);
 }
 
@@ -225,6 +249,7 @@ static void jitMapAll(struct A26* a) {
 	memcpy(a->jitSlice, c->slice, sizeof(c->slice));
 	a->jitRamOn = c->ramOn;
 	a->jitRamPage = c->ramPage;
+	a->jitControl = c->arControl;
 	for (unsigned chunk = 0; chunk < JIT_CHUNKS; chunk++) {
 		jitMapAt(a, chunk);
 	}
@@ -475,14 +500,27 @@ static void run(void* console, const struct AtrInput* input) {
 				a->cpu.y, a->cpu.s, a->cpu.p, a->tia.line, a->tia.hctr);
 		}
 		if (a->jit && !a->jitRest && !a->cpu.jammed) {
-			if (!a->wsync && jitRun(a->jit)) {
-				continue;
-			}
 			// Code in a mirror of the cartridge not mapped yet maps it
-			unsigned mirror = a->cpu.pc >> 13;
-			if (!a->wsync && (a->cpu.pc & 0x1000) && !(a->jitMirrors >> mirror & 1)) {
+			unsigned mirror = a->cpu.pc >> 13, chunk = a->cpu.pc >> JIT_CHUNK_SHIFT;
+			if ((a->cpu.pc & 0x1000) && !(a->jitMirrors >> mirror & 1)) {
 				a->jitMirrors |= (uint8_t) (1 << mirror);
 				jitMapMirror(a, mirror);
+				continue;
+			}
+			if (!(a->jitCode[chunk >> 3] >> (chunk & 7) & 1)) {
+				// Nothing compiled can run from here: the interpreter as in Exact
+				jitSync(a);
+				a->jitSlow++;
+				a26CpuStep(a, &a->cpu);
+				lineCheck(a);
+				a->jitStale = true;
+				continue;
+			}
+			if (a->jitStale) {
+				a->jitStale = false;
+				jitCart(a);
+			}
+			if (!a->wsync && !a26CartWaits(a) && jitRun(a->jit)) {
 				continue;
 			}
 			jitStep(a);
@@ -499,10 +537,11 @@ static void run(void* console, const struct AtrInput* input) {
 		jitSync(a);
 		if (a->jitRest) {
 			a->jitRest--;
-		} else if (a->jitRemaps > 4) {
+		} else if (a->jitRemaps > 10 || a->jitSlow > 2500) {
 			a->jitRest = 60;
 		}
 		a->jitRemaps = 0;
+		a->jitSlow = 0;
 	}
 	tiaCatchUp(a);
 	int lines = a->lastLines;

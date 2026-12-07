@@ -721,6 +721,9 @@ static bool arLoad(struct A26* a, uint8_t load) {
 		int at = header[16 + page] >> 2 & 7;
 		if (bank < 3) {
 			memcpy(c->arRam[bank] + at * 256, image + page * 256, 256);
+			for (int k = 0; a->jit && k < 256; k++) {
+				a26JitWrote(a, (uint16_t) (at * 256 + k), c->arRam[bank] + at * 256 + k);
+			}
 		}
 	}
 	// As the ROM does, the last step runs from RAM: the load's control byte, waiting in the data
@@ -848,6 +851,9 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 			// The fifth address after the latch is written, if RAM is there
 			if (memory != c->arRom) {
 				memory[at & 0x7FF] = c->arData;
+				if (a->jit) {
+					a26JitWrote(a, at, &memory[at & 0x7FF]);
+				}
 			}
 			c->arPending = 0;
 		}
@@ -938,35 +944,40 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 }
 
 bool a26CartJitOk(const struct A26* a) {
-	switch (a->cart.scheme) {
-	case B_2K:
-	case B_4K:
-	case B_F8:
-	case B_F6:
-	case B_F4:
-	case B_FA:
-	case B_FA2:
-	case B_E0:
-	case B_E7:
-	case B_CV:
-	case B_F0:
-	case B_EF:
-	case B_DF:
-	case B_BF:
-	case B_32IN1:
-		return !(a->cart.size & 63);
-	default:
-		return false;
-	}
+	return a->cart.scheme != B_DPCP;
 }
 
 const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom) {
 	const struct A26Cart* c = &a->cart;
 	*rom = false;
+	if (c->scheme == B_AR) {
+		// The data latch's page and the control register's chunk are the board's; its ROM is only
+		// the load routine
+		const uint8_t* memory = arSlice(c, at >> 11);
+		if (at < 0x100 || (at & 0xFC0) == 0xFC0 || memory == c->arRom) {
+			return NULL;
+		}
+		*rom = true;
+		return memory + (at & 0x7FF);
+	}
 	// The hotspots: BF's are in the 64 bytes before the last, the others' in the last
-	bool plain = c->scheme == B_2K || c->scheme == B_4K || c->scheme == B_CV || c->scheme == B_32IN1;
-	if (!plain && (at & 0xFC0) == (c->scheme == B_BF ? 0xF80 : 0xFC0)) {
-		return NULL;
+	switch (c->scheme) {
+	case B_2K:
+	case B_4K:
+	case B_CV:
+	case B_32IN1:
+	case B_FE:
+	case B_3F:
+	case B_3E:
+	case B_UA:
+	case B_0840:
+	case B_SB:
+	case B_X07:
+		break;
+	default:
+		if ((at & 0xFC0) == (c->scheme == B_BF ? 0xF80 : 0xFC0)) {
+			return NULL;
+		}
 	}
 	if (c->superchip && at < 0x100) {
 		return at < 0x80 ? NULL : c->ram + (at & 0x7F);
@@ -991,9 +1002,41 @@ const uint8_t* a26CartChunk(const struct A26* a, uint16_t at, bool* rom) {
 			return at < 0x900 ? NULL : c->ram + 1024 + c->ramPage * 256 + (at & 0xFF);
 		}
 		break;
+	case B_3E:
+		if (c->ramOn && at < 0x800) {
+			return at < 0x400 ? c->ram + at : NULL;
+		}
+		break;
+	case B_DPC:
+		if (at < 0x80) {
+			return NULL;
+		}
+		break;
+	}
+	// An image whose size isn't a multiple of 64 wraps inside its last chunk
+	uint32_t offset = romOffset(c, at);
+	if (offset + 64 > c->size) {
+		return NULL;
 	}
 	*rom = true;
-	return c->rom + romOffset(c, at);
+	return c->rom + offset;
+}
+
+bool a26CartSeesRam(const struct A26* a, uint16_t address) {
+	switch (a->cart.scheme) {
+	case B_FE:
+		return (address & 0x1FC0) == 0x01C0;
+	case B_0840:
+	case B_SB:
+	case B_X07:
+		return address & 0x0800;
+	}
+	return false;
+}
+
+bool a26CartWaits(const struct A26* a) {
+	const struct A26Cart* c = &a->cart;
+	return c->feArmed || (c->scheme == B_AR && c->arWriteEnable && c->arPending);
 }
 
 void a26CartSync(struct A26* a, uint32_t to) {
