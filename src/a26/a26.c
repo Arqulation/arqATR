@@ -32,20 +32,24 @@ static inline void lineCheck(struct A26* a) {
 	}
 }
 
+// WSYNC pulls RDY low until the line ends, and the CPU stops at its next read
+static inline void hold(struct A26* a) {
+	a->wsync = false;
+	tiaCatchUp(a);
+	if (a->tia.hctr && a->tia.hctr % 3 == 0) {
+		int cycles = (TIA_LINE - a->tia.hctr) / 3;
+		riotClocks(&a->riot, (uint32_t) cycles);
+		tiaClocks(a, cycles * 3);
+	}
+	while (a->tia.hctr) {
+		riotClock(&a->riot);
+		tiaClocks(a, 3);
+	}
+}
+
 static inline void cycle(struct A26* a) {
 	if (a->wsync) {
-		// WSYNC pulls RDY low until the line ends, and the CPU stops at its next read
-		a->wsync = false;
-		tiaCatchUp(a);
-		if (a->tia.hctr && a->tia.hctr % 3 == 0) {
-			int cycles = (TIA_LINE - a->tia.hctr) / 3;
-			riotClocks(&a->riot, (uint32_t) cycles);
-			tiaClocks(a, cycles * 3);
-		}
-		while (a->tia.hctr) {
-			riotClock(&a->riot);
-			tiaClocks(a, 3);
-		}
+		hold(a);
 	}
 	riotClock(&a->riot);
 	a->tiaOwed++;
@@ -181,6 +185,16 @@ static void jitWrite(void* console, uint16_t address, uint8_t value) {
 	jitSync(a);
 	busWrite(a, address, value);
 	a->done = ++a->ticks;
+	if (a->wsync) {
+		// The next access is the next instruction's fetch, a read: the hold is now, unless the frame
+		// ends first at the instruction's end. The interpreter runs the next instruction before a
+		// frame the hold ends is over.
+		lineCheck(a);
+		if (!a->frameDone) {
+			hold(a);
+			a->jitOneMore = a->frameDone;
+		}
+	}
 	jitCart(a);
 }
 
@@ -462,6 +476,10 @@ static void run(void* console, const struct AtrInput* input) {
 		}
 		a26CpuStep(a, &a->cpu);
 		lineCheck(a);
+	}
+	if (a->jitOneMore) {
+		a->jitOneMore = false;
+		jitStep(a);
 	}
 	if (a->jit) {
 		jitSync(a);

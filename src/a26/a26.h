@@ -176,6 +176,8 @@ struct A26 {
 	// left on the interpreter, and the remaps in this frame
 	uint8_t jitRest;
 	uint16_t jitRemaps;
+	// A WSYNC hold compiled code ran ended the frame: the next instruction is still this frame's
+	bool jitOneMore;
 };
 
 // tia.c
