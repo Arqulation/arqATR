@@ -1235,13 +1235,15 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 		return false;
 	}
 	uint8_t* rom = a->rom;
+	if (a->jit) {
+		jitReloading(a->jit, a->ram, data + offsetof(struct A78, ram), sizeof(a->ram));
+	}
 	memcpy(a, data, STATE_SIZE);
 	a->rom = rom;
 	a->cart.rom = rom;
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);
-		jitFlush(a->jit);
 	}
 	a->ticks = a->done;
 	return true;

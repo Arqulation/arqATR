@@ -76,7 +76,6 @@ struct A78 {
 	bool saveKey;
 	struct SaveKey key;
 	uint32_t colors[256];
-	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 	struct Blip blip;
 	uint8_t* rom;
 	// Where each page reads from, or NULL where a read needs looking at (a78.c: pages)
@@ -87,6 +86,8 @@ struct A78 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	// Not in save states either: the picture, which each frame draws again
+	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 };
 
 #endif

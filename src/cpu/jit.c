@@ -710,6 +710,32 @@ void jitFlush(struct Jit* jit) {
 	jit->codeSaving = jit->io.saving;
 }
 
+void jitReloading(struct Jit* jit, const uint8_t* now, const uint8_t* incoming, size_t size) {
+	const unsigned piece = 1u << JIT_CHUNK_SHIFT;
+	for (unsigned chunk = 0; chunk < JIT_CHUNKS; chunk++) {
+		uint32_t address = chunk << JIT_CHUNK_SHIFT;
+		const uint8_t* host;
+		if (jit->mapped) {
+			if (!jit->rmap[chunk]) {
+				continue;
+			}
+			host = (const uint8_t*) (jit->rmap[chunk] + address);
+		} else {
+			if (address >= jit->io.ramTop) {
+				break;
+			}
+			host = jit->io.ram + address;
+		}
+		if (host < now || host + piece > now + size) {
+			continue;
+		}
+		if (memcmp(host, incoming + (host - now), piece)) {
+			jitWritten(jit, address, piece);
+		}
+	}
+	jit->leave = 1;
+}
+
 // Puts a block compiled from ROM aside while its chunks show something else: no jumps reach it, but
 // it keeps its code and its links both ways, which jump again when it is back.
 static void parkBlock(struct Jit* jit, struct Block* block) {

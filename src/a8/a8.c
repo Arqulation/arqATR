@@ -2570,6 +2570,9 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(disks, a->disk, sizeof(disks));
 	uint8_t* xex = a->xex;
 	uint8_t* tape = a->tape;
+	if (a->jit) {
+		jitReloading(a->jit, a->ram, data + offsetof(struct A8, ram), sizeof(a->ram));
+	}
 	memcpy(a, data, STATE_SIZE);
 	a->rom = rom;
 	a->xex = xex;
@@ -2583,7 +2586,6 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);
-		jitFlush(a->jit);
 	}
 	a->done = a->ticks;
 	return true;

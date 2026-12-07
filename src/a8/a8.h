@@ -203,7 +203,6 @@ struct A8 {
 	bool speaker;
 	struct AtrInput input;
 	uint32_t colors[256];
-	uint32_t pixels[A8_WIDTH * A8_HEIGHT];
 	struct Blip blip;
 	int soundLevel;
 	struct A8Sio sio;
@@ -239,6 +238,8 @@ struct A8 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	// The picture, which each frame draws again
+	uint32_t pixels[A8_WIDTH * A8_HEIGHT];
 	// What the map mode playfield was last made from: the lines of a row make the same one
 	uint8_t pfKey[52];
 	bool pfKeyed, pfBlank;

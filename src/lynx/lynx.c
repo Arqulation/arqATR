@@ -1626,12 +1626,15 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	uint8_t* cart = l->cart;
 	struct Jit* jit = l->jit;
 	const uint8_t* jitMap = l->jitMap;
+	if (jit) {
+		jitReloading(jit, l->ram, data + offsetof(struct Lynx, ram), sizeof(l->ram));
+	}
 	memcpy(l, data, sizeof(*l));
 	l->cart = cart;
 	l->jit = jit;
 	l->jitMap = jitMap;
 	if (jit) {
-		jitFlush(jit);
+		jitMemory(jit, ramTop(l), l->pageMode);
 	}
 	return true;
 }

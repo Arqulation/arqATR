@@ -45,6 +45,8 @@ static double monotonicSeconds(void) {
 //                                  "frame key code" (hex), each holding from that frame on
 //   --dump <file>                  the console's RAM after the last frame
 //   --state-check                  saves and reloads a state every frame; the hashes must not change
+//   --runahead                     runs each frame, takes it back with a state and runs it again, as
+//                                  run-ahead does; the hashes must not change
 //   --option key=value             a core option (may repeat)
 //   --host-stats                   report host frame rate and speed relative to emulated real time
 
@@ -130,7 +132,7 @@ int main(int argc, char** argv) {
 	const char* dump = NULL;
 	const char* systemName = NULL;
 	long frames = 60, hashEvery = 0, ppmEvery = 0, ppmFrom = 0, ppmTo = -1;
-	bool stateCheck = false, framesGiven = false, hostStats = false;
+	bool stateCheck = false, runAhead = false, framesGiven = false, hostStats = false;
 	enum AtrRegion region = ATR_REGION_AUTO;
 	for (int i = 1; i < argc; i++) {
 		const char* a = argv[i];
@@ -167,6 +169,8 @@ int main(int argc, char** argv) {
 			dump = argv[++i];
 		} else if (!strcmp(a, "--state-check")) {
 			stateCheck = true;
+		} else if (!strcmp(a, "--runahead")) {
+			runAhead = true;
 		} else if (!strcmp(a, "--host-stats")) {
 			hostStats = true;
 		} else if (!strcmp(a, "--option") && i + 1 < argc && optionCount < 64) {
@@ -262,7 +266,7 @@ int main(int argc, char** argv) {
 		input.port[p].gunX = input.port[p].gunY = -1;
 	}
 	struct AtrVideo video = { 0 };
-	size_t stateSize = stateCheck && core->stateSize ? core->stateSize(console) : 0;
+	size_t stateSize = (stateCheck || runAhead) && core->stateSize ? core->stateSize(console) : 0;
 	uint8_t* state = stateSize ? malloc(stateSize) : NULL;
 	double emulatedSeconds = 0;
 	double hostStart = hostStats ? monotonicSeconds() : 0;
@@ -282,7 +286,14 @@ int main(int argc, char** argv) {
 			}
 		}
 		if (state) {
-			if (!core->stateSave(console, state) || !core->stateLoad(console, state, stateSize)) {
+			bool good = core->stateSave(console, state);
+			if (good && runAhead) {
+				core->run(console, &input);
+				int16_t ahead[4096 * 2];
+				while (core->audio(console, ahead, 4096) > 0) {
+				}
+			}
+			if (!good || !core->stateLoad(console, state, stateSize)) {
 				fprintf(stderr, "frame %ld: the state didn't save and load\n", frame);
 				return 1;
 			}

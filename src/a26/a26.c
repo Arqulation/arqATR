@@ -662,7 +662,8 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->dpcApplied = a->accesses;
 	memset(a->rowKept, 0, sizeof(a->rowKept));
 	if (a->jit) {
-		jitFlush(a->jit);
+		// Code is compiled only from ROM: the banks the state shows are mapped again, and blocks
+		// from those it doesn't are kept aside
 		a->done = a->ticks;
 		jitMapAll(a);
 	}

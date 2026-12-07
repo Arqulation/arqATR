@@ -66,8 +66,12 @@ const uint8_t* jitCodeMap(const struct Jit* jit);
 // code reads straight from but doesn't write (a board's RAM behind a read-only map): blocks compiled
 // from it go, parked ones too.
 void jitForget(struct Jit* jit, uint16_t address, const uint8_t* host);
-// Throws away every compiled block, after a state is loaded.
+// Throws away every compiled block.
 void jitFlush(struct Jit* jit);
+// Before a state is loaded: the console's memory at now (size bytes) is about to hold what is at
+// incoming. Blocks compiled from bytes that change go; the rest are kept. The console maps its
+// memory again afterwards (and calls jitMemory) as for any other change.
+void jitReloading(struct Jit* jit, const uint8_t* now, const uint8_t* incoming, size_t size);
 // Where accesses to a 64-byte chunk of the address space go (chunk = address >> 6): reads to read,
 // writes to write (pointers to the chunk's first byte; NULL: the console's read or write), and
 // whether code may be compiled from it. A chunk written directly must be read from the same place.

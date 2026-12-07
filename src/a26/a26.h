@@ -167,9 +167,8 @@ struct A26 {
 	bool saveKey;
 	struct SaveKey key;
 	bool pal, palColors;
-	// The frame being drawn as colour numbers, and the last whole one as pixels
+	// The frame being drawn as colour numbers
 	uint8_t lines[A26_MAX_LINES][TIA_WIDTH];
-	uint32_t pixels[A26_MAX_LINES * TIA_WIDTH];
 	uint32_t palette[256];
 	int frameLines, lastLines, firstLine, height;
 	int detect, detectPal;
@@ -180,6 +179,8 @@ struct A26 {
 	// Not saved (states end before here): the colour numbers each row of pixels was last made from
 	bool rowKept[A26_MAX_LINES];
 	uint8_t rowColours[A26_MAX_LINES][TIA_WIDTH];
+	// The last whole frame as pixels, which each frame makes again
+	uint32_t pixels[A26_MAX_LINES * TIA_WIDTH];
 	// The recompiler (Balanced and Fast): its clock and how far the machine has run, in CPU cycles,
 	// the mirrors of the cartridge it has mapped (one per 8K) and the banks they were mapped with
 	struct Jit* jit;

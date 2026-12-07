@@ -30,6 +30,9 @@ const uint8_t* jitCodeMap(const struct Jit* jit) {
 void jitFlush(struct Jit* jit) {
 }
 
+void jitReloading(struct Jit* jit, const uint8_t* now, const uint8_t* incoming, size_t size) {
+}
+
 void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
 }
 
