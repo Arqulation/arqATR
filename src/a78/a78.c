@@ -667,12 +667,20 @@ static void advanceSlow(struct A78* a, int clocks) {
 }
 
 static inline void advance(struct A78* a, int clocks) {
-	if (a->lineClock + clocks < nextEvent(a) && !a->cart.pokeyAt) {
-		a->lineClock += clocks;
-		a->cycleClocks += clocks;
-		riotClocks(&a->riot, (uint32_t) (a->cycleClocks >> 2));
-		a->cycleClocks &= 3;
-		return;
+	if (a->lineClock + clocks < nextEvent(a)) {
+		int cycles = (a->cycleClocks + clocks) >> 2;
+		// A POKEY's output can't change in its quiet cycles
+		bool pokey = a->cart.pokeyAt;
+		if (!pokey || a->pokey.quiet >= cycles) {
+			a->lineClock += clocks;
+			a->cycleClocks = (a->cycleClocks + clocks) & 3;
+			riotClocks(&a->riot, (uint32_t) cycles);
+			if (pokey) {
+				a->pokey.quiet -= (uint16_t) cycles;
+				a->pokey.owedCycles += (uint16_t) cycles;
+			}
+			return;
+		}
 	}
 	advanceSlow(a, clocks);
 }
