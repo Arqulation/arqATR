@@ -132,6 +132,15 @@ static void jitSync(struct A26* a) {
 	a->accesses += cycles;
 }
 
+static void jitMapCode(struct A26* a, unsigned chunk, bool code) {
+	a->jitCode[chunk >> 3] = (uint8_t) ((a->jitCode[chunk >> 3] & ~(1 << (chunk & 7))) | code << (chunk & 7));
+}
+
+static void jitMapCart(struct A26* a, unsigned chunk, const uint8_t* read, bool rom) {
+	jitMapChunk(a->jit, chunk, read, NULL, rom);
+	jitMapCode(a, chunk, read && rom);
+}
+
 // RAM, and each mapped mirror of the cartridge where its reads are plain
 static void jitMapAt(struct A26* a, unsigned chunk) {
 	unsigned address = chunk << JIT_CHUNK_SHIFT & 0x1FFF;
@@ -146,7 +155,7 @@ static void jitMapAt(struct A26* a, unsigned chunk) {
 		read = a26CartChunk(a, address & 0x0FFF, &rom);
 	}
 	jitMapChunk(a->jit, chunk, ram ? ram : read, ram, rom);
-	a->jitCode[chunk >> 3] = (uint8_t) ((a->jitCode[chunk >> 3] & ~(1 << (chunk & 7))) | (read && rom) << (chunk & 7));
+	jitMapCode(a, chunk, read && rom);
 }
 
 static void jitMapMirror(struct A26* a, unsigned mirror) {
@@ -169,16 +178,18 @@ static void jitCart(struct A26* a) {
 	if (!moved) {
 		return;
 	}
-	a->jitRemaps++;
 	memcpy(a->jitSlice, c->slice, sizeof(c->slice));
 	a->jitRamOn = c->ramOn;
 	a->jitRamPage = c->ramPage;
 	a->jitControl = c->arControl;
-	for (unsigned mirror = 0; mirror < 8; mirror++) {
-		if (a->jitMirrors >> mirror & 1) {
-			for (unsigned k = 64; k < 128; k++) {
-				if (moved >> ((k - 64) >> 4) & 1) {
-					jitMapAt(a, mirror * 128 + k);
+	// Each mirror shows the same
+	for (unsigned k = 64; k < 128; k++) {
+		if (moved >> ((k - 64) >> 4) & 1) {
+			bool rom = false;
+			const uint8_t* read = a26CartChunk(a, (uint16_t) ((k << JIT_CHUNK_SHIFT) & 0x0FFF), &rom);
+			for (unsigned mirror = 0; mirror < 8; mirror++) {
+				if (a->jitMirrors >> mirror & 1) {
+					jitMapCart(a, mirror * 128 + k, read, rom);
 				}
 			}
 		}
@@ -537,10 +548,9 @@ static void run(void* console, const struct AtrInput* input) {
 		jitSync(a);
 		if (a->jitRest) {
 			a->jitRest--;
-		} else if (a->jitRemaps > 10 || a->jitSlow > 2500) {
+		} else if (a->jitSlow > 2500) {
 			a->jitRest = 60;
 		}
-		a->jitRemaps = 0;
 		a->jitSlow = 0;
 	}
 	tiaCatchUp(a);

@@ -172,11 +172,9 @@ struct A26 {
 	uint32_t jitSlice[4];
 	bool jitRamOn;
 	uint8_t jitRamPage;
-	// Remapping costs more than compiled code saves in a game that switches banks very often, and so
-	// does going in and out of compiled code in one that runs much on the interpreter anyway: the
-	// frames left on the interpreter, and this frame's remaps and instructions on the interpreter
+	// Going in and out of compiled code costs more than it saves in a game that runs much on the
+	// interpreter anyway: the frames left on the interpreter, and this frame's instructions there
 	uint8_t jitRest;
-	uint16_t jitRemaps;
 	uint32_t jitSlow;
 	// The Supercharger's control register the mirrors were mapped with
 	uint8_t jitControl;
