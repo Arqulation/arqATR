@@ -137,6 +137,8 @@ struct A26 {
 	uint8_t bus;
 	uint16_t lastAddress;
 	bool lastWrite, wsync;
+	// CPU cycles the TIA hasn't run yet (in what was padding; none outside a frame)
+	uint16_t tiaOwed;
 	struct AtrInput input;
 	enum A26Controller controller[2];
 	// What the game wants plugged in, by its code, its facts and the options
@@ -170,6 +172,8 @@ void tiaWrite(struct A26* a, uint16_t address, uint8_t value);
 enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port);
 
 // cart.c
+// The board whose music the TIA samples, which keeps the TIA in step with the CPU
+enum { A26_SCHEME_DPC = 19 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
 void a26CartReset(struct A26* a);
 // Every bus access passes the cartridge; a read gives ROM or RAM when the cartridge answers

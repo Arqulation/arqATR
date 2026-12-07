@@ -12,17 +12,31 @@
 // The 6507's bus: 13 address lines. A12 picks the cartridge; below it A7 picks the TIA (clear) or
 // the RIOT, whose A9 picks RAM (clear) or its ports and timer.
 
+// The TIA runs behind the CPU until something could see it: an access to it, WSYNC, or the end of
+// a line (where a frame can end). The DPC's music, which it samples, keeps it in step.
+static inline void tiaCatchUp(struct A26* a) {
+	if (a->tiaOwed) {
+		int clocks = a->tiaOwed * 3;
+		a->tiaOwed = 0;
+		tiaClocks(a, clocks);
+	}
+}
+
 static inline void cycle(struct A26* a) {
 	if (a->wsync) {
 		// WSYNC pulls RDY low until the line ends, and the CPU stops at its next read
 		a->wsync = false;
+		tiaCatchUp(a);
 		while (a->tia.hctr) {
 			riotClock(&a->riot);
 			tiaClocks(a, 3);
 		}
 	}
 	riotClock(&a->riot);
-	tiaClocks(a, 3);
+	a->tiaOwed++;
+	if (a->cart.scheme == A26_SCHEME_DPC) {
+		tiaCatchUp(a);
+	}
 }
 
 static inline uint8_t busRead(struct A26* a, uint16_t address) {
@@ -34,6 +48,7 @@ static inline uint8_t busRead(struct A26* a, uint16_t address) {
 		bool driven;
 		value = a26CartRead(a, address, &driven);
 	} else if (!(address & 0x80)) {
+		tiaCatchUp(a);
 		value = tiaRead(a, address);
 	} else if (!(address & 0x200)) {
 		value = a->riot.ram[address & 0x7F];
@@ -58,6 +73,7 @@ static inline void busWrite(struct A26* a, uint16_t address, uint8_t value) {
 	if (address & 0x1000) {
 		a26CartWrite(a, address, value);
 	} else if (!(address & 0x80)) {
+		tiaCatchUp(a);
 		tiaWrite(a, address, value);
 	} else if (!(address & 0x200)) {
 		a->riot.ram[address & 0x7F] = value;
@@ -283,7 +299,11 @@ static void run(void* console, const struct AtrInput* input) {
 				a->cpu.y, a->cpu.s, a->cpu.p, a->tia.line, a->tia.hctr);
 		}
 		a26CpuStep(a, &a->cpu);
+		if (a->tiaOwed * 3 >= TIA_LINE - a->tia.hctr) {
+			tiaCatchUp(a);
+		}
 	}
+	tiaCatchUp(a);
 	int lines = a->lastLines;
 	// The first frames tell a PAL game from an NTSC one by their length
 	if (a->detect && lines > 200) {
@@ -339,6 +359,7 @@ static size_t stateSize(void* console) {
 }
 
 static bool stateSave(void* console, uint8_t* data) {
+	tiaCatchUp(console);
 	memcpy(data, console, sizeof(struct A26));
 	return true;
 }
@@ -352,6 +373,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(a, data, sizeof(*a));
 	a->romCopy = rom;
 	a->cart.rom = rom;
+	a->tiaOwed = 0;
 	return true;
 }
 

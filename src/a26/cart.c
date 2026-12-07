@@ -17,6 +17,7 @@ enum {
 	B_2K, B_4K, B_F8, B_F6, B_F4, B_FA, B_FA2, B_E0, B_E7, B_FE, B_3F, B_3E, B_UA, B_0840, B_CV, B_F0, B_EF, B_DF,
 	B_BF, B_DPC, B_AR, B_32IN1, B_SB, B_X07, B_DPCP, B_COUNT
 };
+_Static_assert((int) B_DPC == (int) A26_SCHEME_DPC, "the DPC's scheme number");
 
 static const char* const names[B_COUNT] = {
 	"2K", "4K", "F8", "F6", "F4", "FA", "FA2", "E0", "E7", "FE", "3F", "3E", "UA", "0840", "CV", "F0", "EF", "DF",
