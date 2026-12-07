@@ -4,6 +4,7 @@
 #include "a26.h"
 
 #include <ctype.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -142,6 +143,7 @@ static void setRegion(struct A26* a, bool pal) {
 	a->firstLine = pal ? 43 : 31;
 	a->height = pal ? 250 : 210;
 	makePalette(a);
+	memset(a->rowKept, 0, sizeof(a->rowKept));
 }
 
 static void updateInput(struct A26* a) {
@@ -327,9 +329,15 @@ static void run(void* console, const struct AtrInput* input) {
 		uint32_t* out = a->pixels + (size_t) y * TIA_WIDTH;
 		if (line >= lines || line >= A26_MAX_LINES) {
 			memset(out, 0, TIA_WIDTH * sizeof(uint32_t));
+			a->rowKept[y] = false;
 			continue;
 		}
 		const uint8_t* in = a->lines[line];
+		if (a->rowKept[y] && !memcmp(in, a->rowColours[y], TIA_WIDTH)) {
+			continue;
+		}
+		memcpy(a->rowColours[y], in, TIA_WIDTH);
+		a->rowKept[y] = true;
 		for (int x = 0; x < TIA_WIDTH; x++) {
 			out[x] = a->palette[in[x]];
 		}
@@ -359,26 +367,29 @@ static double fps(void* console) {
 	return (a->pal ? 3546894.0 : 3579545.0) / TIA_LINE / lines;
 }
 
+enum { STATE_SIZE = offsetof(struct A26, rowKept) };
+
 static size_t stateSize(void* console) {
-	return sizeof(struct A26);
+	return STATE_SIZE;
 }
 
 static bool stateSave(void* console, uint8_t* data) {
 	tiaCatchUp(console);
-	memcpy(data, console, sizeof(struct A26));
+	memcpy(data, console, STATE_SIZE);
 	return true;
 }
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A26* a = console;
-	if (size != sizeof(struct A26)) {
+	if (size != STATE_SIZE) {
 		return false;
 	}
 	uint8_t* rom = a->romCopy;
-	memcpy(a, data, sizeof(*a));
+	memcpy(a, data, STATE_SIZE);
 	a->romCopy = rom;
 	a->cart.rom = rom;
 	a->tiaOwed = 0;
+	memset(a->rowKept, 0, sizeof(a->rowKept));
 	return true;
 }
 

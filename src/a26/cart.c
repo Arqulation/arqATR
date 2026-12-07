@@ -804,6 +804,16 @@ bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* nam
 	return true;
 }
 
+// Where in the ROM a cartridge address is, through its slice
+static inline uint32_t romOffset(const struct A26Cart* c, uint16_t at) {
+	uint32_t offset = c->slice[at >> 10] + (at & 0x3FF);
+	return c->size & (c->size - 1) ? offset % c->size : offset & (c->size - 1);
+}
+
+static inline uint8_t romAt(const struct A26Cart* c, uint16_t at) {
+	return c->rom[romOffset(c, at)];
+}
+
 uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 	struct A26Cart* c = &a->cart;
 	uint16_t at = address & 0x0FFF;
@@ -844,7 +854,7 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 		return memory[at & 0x7FF];
 	}
 	if (c->scheme == B_DPCP) {
-		uint8_t byte = c->rom[(c->slice[at >> 10] + (at & 0x3FF)) % c->size];
+		uint8_t byte = romAt(c, at);
 		// Fast fetch: the operand of an LDA # that names a register is that register's value
 		if (c->dpcpFastFetch && c->dpcpLdaImmediate && byte < 0x28) {
 			at = byte;
@@ -924,7 +934,7 @@ uint8_t a26CartRead(struct A26* a, uint16_t address, bool* driven) {
 		}
 		break;
 	}
-	return c->rom[(c->slice[at >> 10] + (at & 0x3FF)) % c->size];
+	return romAt(c, at);
 }
 
 void a26CartWrite(struct A26* a, uint16_t address, uint8_t value) {

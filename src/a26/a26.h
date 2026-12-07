@@ -160,6 +160,9 @@ struct A26 {
 	uint64_t frames;
 	struct Blip blip;
 	uint8_t* romCopy;
+	// Not saved (states end before here): the colour numbers each row of pixels was last made from
+	bool rowKept[A26_MAX_LINES];
+	uint8_t rowColours[A26_MAX_LINES][TIA_WIDTH];
 };
 
 // tia.c
