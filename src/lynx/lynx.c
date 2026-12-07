@@ -1247,29 +1247,34 @@ static uint32_t ramTop(const struct Lynx* l) {
 static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 	l->ticks += CYCLE_TICKS;
 	l->streamOpen = false;
-	if (address >= 0xFC00) {
-		if (address < 0xFD00) {
-			if (!(l->mapctl & 1)) {
-				suzyWrite(l, address, value);
-				return;
-			}
-		} else if (address < 0xFE00) {
-			if (!(l->mapctl & 2)) {
-				timersNow(l);
-				timers(l);
-				mikeyWrite(l, address, value);
-				// What it wrote may make a timer one the CPU stops for
-				timersDone(l);
-				return;
-			}
-		} else if (address == 0xFFF9) {
-			l->mapctl = value;
-			l->pageMode = !(value & 0x80);
-			if (l->jit) {
-				jitMemory(l->jit, ramTop(l), l->pageMode);
-			}
+	if (address < 0xFC00) {
+		l->ram[address] = value;
+		if (l->jitMap && l->jitMap[address]) {
+			jitWritten(l->jit, address, 1);
+		}
+		return;
+	}
+	if (address < 0xFD00) {
+		if (!(l->mapctl & 1)) {
+			suzyWrite(l, address, value);
 			return;
 		}
+	} else if (address < 0xFE00) {
+		if (!(l->mapctl & 2)) {
+			timersNow(l);
+			timers(l);
+			mikeyWrite(l, address, value);
+			// What it wrote may make a timer one the CPU stops for
+			timersDone(l);
+			return;
+		}
+	} else if (address == 0xFFF9) {
+		l->mapctl = value;
+		l->pageMode = !(value & 0x80);
+		if (l->jit) {
+			jitMemory(l->jit, ramTop(l), l->pageMode);
+		}
+		return;
 	}
 	// Writes under the ROM reach the RAM
 	l->ram[address] = value;
