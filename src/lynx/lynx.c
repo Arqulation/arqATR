@@ -902,6 +902,15 @@ static uint8_t suzyRead(struct Lynx* l, uint8_t at) {
 }
 
 static void suzyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
+	if (at == 0xB2 || at == 0xB3) {
+		// A write to the cartridge steps its byte counter as a read does: EEPROM drivers clock
+		// the chip with both
+		if (!l->strobe) {
+			l->counter = (l->counter + 1) & 0x7FF;
+			eeprom(l);
+		}
+		return;
+	}
 	if (at < 0x30) {
 		// Writing a register's low byte clears its high one
 		l->reg[at] = value;
