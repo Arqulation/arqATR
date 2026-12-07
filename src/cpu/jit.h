@@ -46,6 +46,9 @@ struct JitConsole {
 	// (NULL: such an instruction runs on the interpreter)
 	uint8_t (*read)(void* console, uint16_t address);
 	void (*write)(void* console, uint16_t address, uint8_t value);
+	// After such an access, when compiled code must next look, if nothing need be looked at when
+	// the instruction ends (NULL or 0: look then)
+	uint64_t (*ioDue)(void* console);
 };
 
 struct Jit;

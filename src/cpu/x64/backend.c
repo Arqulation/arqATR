@@ -234,10 +234,10 @@ bool backendInit(struct Jit* jit) {
 	xPop(&e, RAX);
 	xRet(&e);
 
-	// An instruction's last access, outside the RAM: the address in ecx (a read's with the bus's
-	// value before it in bits 16-23), its ticks before it in
+	// An instruction's last access, outside the RAM: the address in ecx (with the bus's value before
+	// it in bits 16-23 for a read, 24-31 for a write), its ticks before it in
 	// eax; the byte read comes back in eax, the byte to write is in edx. They keep the guest's
-	// registers, and leave the ticks so that the console is looked at after the instruction.
+	// registers and take the ticks from ioT.
 	for (int write = 0; write < 2; write++) {
 		*(write ? &routine.ioWrite : &routine.ioRead) = e.p;
 		xPush(&e, RSI);
@@ -248,7 +248,8 @@ bool backendInit(struct Jit* jit) {
 		xPush(&e, R11);
 		xAluI(&e, X_SUB, 8, R(RSP), 8);
 		if (write) {
-			xMovzx(&e, RSI, 2, R(RCX));
+			xMovRR(&e, 4, RSI, RCX);
+			xAluI(&e, X_AND, 4, R(RSI), (int32_t) 0xFF00FFFF);
 			xMovzx(&e, RDX, 1, R(RDX));
 			xShiftI(&e, X_SHL, 4, R(RDX), 16);
 			xAluRR(&e, X_OR, 4, R(RSI), RDX);
@@ -262,7 +263,7 @@ bool backendInit(struct Jit* jit) {
 		if (!write) {
 			xMovzx(&e, RAX, 1, R(RAX));
 		}
-		xMovI(&e, R_T, 0);
+		xLoad(&e, 8, R_T, JIT(ioT));
 		xAluI(&e, X_ADD, 8, R(RSP), 8);
 		xPop(&e, R11);
 		xPop(&e, R10);
@@ -807,7 +808,7 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 	case K_STORE: {
 		int value = in->reg == R_ZERO ? RDX : guestReg[in->reg];
 		if (fixedIo(in)) {
-			xMovI(e, RCX, in->operand);
+			xMovI(e, RCX, in->operand | (uint32_t) in->busBefore << 24);
 			if (in->reg == R_ZERO) {
 				xMovI(e, RDX, 0);
 			} else {
@@ -1080,6 +1081,9 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		xJmp(e, k->back);
 		break;
 	case COLD_IO_WRITE:
+		if (c->jit->io.bus) {
+			xMovI(e, RCX, k->in->operand | (uint32_t) k->in->busBefore << 24);
+		}
 		if (k->value < 0) {
 			xMovI(e, RDX, 0);
 		} else if (k->value != RDX) {

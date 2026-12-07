@@ -1056,6 +1056,7 @@ bool jitRun(struct Jit* jit) {
 // --- Helpers for the shared routines
 
 bool jitHelperDue(struct Jit* jit) {
+	settleBus(jit);
 	bool written = jit->leave, leave = false;
 	jit->leave = 0;
 	jit->deadline = jit->io.due(jit->io.console, &leave);
@@ -1103,6 +1104,20 @@ bool jitHelperWrite(struct Jit* jit, uint32_t packed, struct Block* block) {
 	return true;
 }
 
+static void ioDone(struct Jit* jit, uint32_t before) {
+	uint64_t const start = *jit->io.ticks - before - (uint32_t) jit->io.accessTicks;
+	jit->deadline = start;
+	jit->ioT = 0;
+	jit->lastPc = LAST_NONE;
+	if (jit->io.ioDue && !jit->leave && !busy(jit->cpu)) {
+		uint64_t const due = jit->io.ioDue(jit->io.console);
+		if (due > start) {
+			jit->deadline = due;
+			jit->ioT = (int64_t) (start - due);
+		}
+	}
+}
+
 uint32_t jitHelperIoRead(struct Jit* jit, uint32_t address, uint32_t before, int64_t t) {
 	uint64_t* ticks = jit->io.ticks;
 	*ticks = jit->deadline + (uint64_t) t + before;
@@ -1110,17 +1125,18 @@ uint32_t jitHelperIoRead(struct Jit* jit, uint32_t address, uint32_t before, int
 		*jit->io.bus = (uint8_t) (address >> 16);
 	}
 	uint8_t value = jit->io.read(jit->io.console, (uint16_t) address);
-	jit->deadline = *ticks - before - (uint32_t) jit->io.accessTicks;
-	jit->lastPc = LAST_NONE;
+	ioDone(jit, before);
 	return value;
 }
 
 void jitHelperIoWrite(struct Jit* jit, uint32_t packed, uint32_t before, int64_t t) {
 	uint64_t* ticks = jit->io.ticks;
 	*ticks = jit->deadline + (uint64_t) t + before;
+	if (jit->io.bus) {
+		*jit->io.bus = (uint8_t) (packed >> 24);
+	}
 	jit->io.write(jit->io.console, (uint16_t) packed, (uint8_t) (packed >> 16));
-	jit->deadline = *ticks - before - (uint32_t) jit->io.accessTicks;
-	jit->lastPc = LAST_NONE;
+	ioDone(jit, before);
 }
 
 // --- Setting up

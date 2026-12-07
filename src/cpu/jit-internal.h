@@ -172,6 +172,8 @@ enum ExitReason {
 struct Jit {
 	// What compiled code reads and writes (kept first, so their offsets are small)
 	uint64_t deadline;
+	// The backend's ticks past the deadline at an instruction's start, after an I/O access
+	int64_t ioT;
 	void* sp;
 	struct M6502* cpu;
 	uint64_t* ticks;
@@ -232,8 +234,9 @@ bool jitHelperStep(struct Jit* jit, uint32_t packed);
 bool jitHelperWrite(struct Jit* jit, uint32_t packed, struct Block* block);
 // An instruction's last access, at or above ramTop: before is its ticks up to there, t the backend's
 // ticks past the deadline. They leave the deadline at the instruction's start, so that the console
-// is looked at when it ends.
-// The read's address has the bus's value before it in bits 16-23.
+// is looked at when it ends, unless the console's ioDue says it needn't be (ioT then has the ticks).
+// The read's address has the bus's value before it in bits 16-23; the write's packed has the
+// address, the byte in bits 16-23 and the bus's value before it in 24-31.
 uint32_t jitHelperIoRead(struct Jit* jit, uint32_t address, uint32_t before, int64_t t);
 void jitHelperIoWrite(struct Jit* jit, uint32_t packed, uint32_t before, int64_t t);
 

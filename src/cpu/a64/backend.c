@@ -212,10 +212,9 @@ bool backendInit(struct Jit* jit) {
 	aPop(&e, 29, 30, 16);
 	aRet(&e);
 
-	// An instruction's last access, outside the RAM: the address in w1 (a read's with the bus's value
-	// before it in bits 16-23), its ticks before it in w0;
-	// the byte read comes back in w0, the byte to write is in w2. They leave the ticks so that the
-	// console is looked at after the instruction.
+	// An instruction's last access, outside the RAM: the address in w1 (with the bus's value before it
+	// in bits 16-23 for a read, 24-31 for a write), its ticks before it in w0;
+	// the byte read comes back in w0, the byte to write is in w2. They take the ticks from ioT.
 	routine.ioRead = e.p;
 	aPush(&e, 29, 30, 16);
 	aMov(&e, 2, 0);
@@ -223,19 +222,19 @@ bool backendInit(struct Jit* jit) {
 	aMovX(&e, 3, X_T);
 	callAbs(&e, (const void*) jitHelperIoRead);
 	aAndBits(&e, 0, 0, 0, 8);
-	aMovImm(&e, X_T, 0);
+	aLdrX(&e, X_T, X_JIT, JIT(ioT));
 	aPop(&e, 29, 30, 16);
 	aRet(&e);
 
 	routine.ioWrite = e.p;
 	aPush(&e, 29, 30, 16);
-	aAndBits(&e, 1, 1, 0, 16);
+	aLogicImm(&e, A_AND_IMM, 1, 1, 0xFF00FFFF);
 	aDp(&e, A_ORR, 1, 1, 2, S_LSL, 16);
 	aMov(&e, 2, 0);
 	aMovX(&e, 0, X_JIT);
 	aMovX(&e, 3, X_T);
 	callAbs(&e, (const void*) jitHelperIoWrite);
-	aMovImm(&e, X_T, 0);
+	aLdrX(&e, X_T, X_JIT, JIT(ioT));
 	aPop(&e, 29, 30, 16);
 	aRet(&e);
 
@@ -834,7 +833,7 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 	case K_STORE: {
 		int value = in->reg == R_ZERO ? ZR : guestReg[in->reg];
 		if (fixedIo(in)) {
-			aMovImm(e, 1, in->operand);
+			aMovImm(e, 1, in->operand | (uint32_t) in->busBefore << 24);
 			aMov(e, 2, value);
 			ioCall(c, in, routine.ioWrite);
 			break;
@@ -1114,6 +1113,9 @@ static void emitCold(struct Compiler* c, struct Cold* k) {
 		aB(e, k->back);
 		break;
 	case COLD_IO_WRITE:
+		if (c->jit->io.bus) {
+			aMovImm(e, 1, k->in->operand | (uint32_t) k->in->busBefore << 24);
+		}
 		aMov(e, 2, k->value);
 		ioCall(c, k->in, routine.ioWrite);
 		aB(e, k->back);
