@@ -207,10 +207,18 @@ static bool lazy(const struct Pokey* p, int i) {
 	return !(p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34)) || unheard(p, i ^ 1);
 }
 
+// The low channel of a joined pair nothing hears but for its borrows into the high one: it runs
+// unseen too, carrying into the high counter
+static bool carrying(const struct Pokey* p, int i) {
+	return !(i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34)) && (p->skctl & 3)
+		&& !(i >= 2 && (p->skctl & 0x10)) && unheard(p, i) && !unheard(p, i + 1);
+}
+
+// The lazy channels (bits 0-3) and the carrying ones (bits 4-7)
 static uint8_t lazyChannels(const struct Pokey* p) {
 	uint8_t mask = 0;
 	for (int i = 0; i < 4; i++) {
-		mask |= (uint8_t) (lazy(p, i) << i);
+		mask |= (uint8_t) (lazy(p, i) << i | carrying(p, i) << (i + 4));
 	}
 	return mask;
 }
@@ -230,8 +238,8 @@ enum { LAZY_PULSES = 260 };
 
 struct LazyGroup {
 	int lo, hi;
-	uint32_t cur, mark, phase, span;
-	bool recording;
+	uint32_t cur, mark, phase, span, carries;
+	bool recording, carry;
 	uint16_t count;
 	uint8_t chan[LAZY_PULSES];
 	uint32_t at[LAZY_PULSES];
@@ -324,6 +332,10 @@ static bool lazyCycle(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint
 			if (!p->borrow[g->hi] && --p->counter[g->hi] <= 0) {
 				p->borrow[g->hi] = 3;
 			}
+		} else if (g->carry) {
+			p->counter[i] = fastChannel(p, i) ? 253 : 256;
+			g->carries++;
+			whole = true;
 		} else {
 			p->counter[i] = p->audfNow[i] + 1;
 			if (pair) {
@@ -367,6 +379,9 @@ static uint32_t lazyGated(const struct Lazy* z, uint32_t t0, uint32_t span, uint
 // m whole periods from the cycle the group is at: it ends up as it is, but for its output flip-flops
 static void lazySkip(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint32_t m) {
 	uint32_t const t0 = g->cur, span = g->span;
+	if (g->carry) {
+		g->carries += m * g->count;
+	}
 	for (int i = g->lo; i <= g->hi; i++) {
 		uint32_t n = 0, lastAt = 0;
 		for (int k = 0; k < g->count; k++) {
@@ -448,8 +463,8 @@ static void lazyRun(struct Pokey* p, struct Lazy* z, struct LazyGroup* g, uint32
 	}
 }
 
-// The lazy channels through the owed cycles. Channels 3 and 4 go first: each pulse of theirs
-// latches channel 1's or 2's output into its high-pass flip-flop
+// The lazy and carrying channels through the owed cycles. Channels 3 and 4 go first: each pulse of
+// theirs latches channel 1's or 2's output into its high-pass flip-flop
 static void payLazy(struct Pokey* p, uint8_t mask, uint32_t cycles) {
 	struct Lazy z = { .poly17 = p->poly17, .poly9 = p->poly9, .poly5 = p->poly5, .poly4 = p->poly4 };
 	if (p->skctl & 3) {
@@ -459,17 +474,18 @@ static void payLazy(struct Pokey* p, uint8_t mask, uint32_t cycles) {
 	struct LazyGroup groups[4];
 	int of[4] = { -1, -1, -1, -1 }, count = 0;
 	for (int i = 0; i < 4; i++) {
-		if (!(mask >> i & 1) || of[i] >= 0) {
+		if (!((mask | mask >> 4) >> i & 1) || of[i] >= 0) {
 			continue;
 		}
 		struct LazyGroup* g = &groups[count];
 		g->lo = g->hi = i;
-		if (!(i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34))) {
+		g->carry = mask >> (i + 4) & 1;
+		if (!g->carry && !(i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34))) {
 			g->hi = i + 1;
 			of[i + 1] = count;
 		}
 		of[i] = count++;
-		g->cur = g->span = g->phase = 0;
+		g->cur = g->span = g->phase = g->carries = 0;
 		g->recording = false;
 	}
 	for (int i = 2; i < 4; i++) {
@@ -491,6 +507,13 @@ static void payLazy(struct Pokey* p, uint8_t mask, uint32_t cycles) {
 	for (int i = 0; i < 2; i++) {
 		if (of[i] >= 0 && groups[of[i]].lo == i) {
 			lazyRun(p, &z, &groups[of[i]], cycles);
+		}
+	}
+	// The high counter took no carries while it waited out a borrow, which can't end in these cycles
+	for (int k = 0; k < count; k++) {
+		struct LazyGroup* g = &groups[k];
+		if (g->carry && !p->borrow[g->lo + 1]) {
+			p->counter[g->lo + 1] -= (int32_t) g->carries;
 		}
 	}
 }
@@ -533,9 +556,11 @@ static void payWith(struct Pokey* p, uint8_t lazyMask) {
 		return;
 	}
 	uint32_t const cycles = p->owedCycles;
-	if (lazyMask && !p->fast) {
-		payLazy(p, lazyMask, cycles);
+	uint8_t const run = p->fast ? lazyMask & 0xF0 : lazyMask;
+	if (run) {
+		payLazy(p, run, cycles);
 	}
+	lazyMask = (lazyMask | lazyMask >> 4) & 15;
 	uint32_t base = 0;
 	if (p->skctl & 3) {
 		p->poly17 = poly17On(p->poly17, cycles);
@@ -582,6 +607,26 @@ static void pay(struct Pokey* p) {
 	}
 }
 
+// A carrying channel's quiet cycles: those before its borrow that runs the high counter out
+static uint32_t carryCycles(const struct Pokey* p, int lo) {
+	if (p->borrow[lo + 1]) {
+		return 65535;
+	}
+	bool const fast = fastChannel(p, lo);
+	uint32_t const period = p->audctl & AUDCTL_15KHZ ? 114 : 28;
+	uint32_t const div = p->audctl & AUDCTL_15KHZ ? p->div15 : p->div64;
+	// The cycle (from 1) its next borrow comes in, then each after it
+	uint32_t t = p->borrow[lo];
+	if (!t) {
+		uint32_t n = p->counter[lo] > 1 ? (uint32_t) p->counter[lo] : 1;
+		t = (fast ? n : period - div + (n - 1) * period) + 3;
+	}
+	for (int32_t k = p->counter[lo + 1]; k > 1 && t < 65536; k--) {
+		t = (fast ? t + 253 : t + period - (div + t) % period + 255 * period) + 3;
+	}
+	return t - 1;
+}
+
 // The cycles to come before a counter runs out or a wait under way ends, which run quiet with the
 // counting owed; and those before a timer interrupt could be raised (the serial interrupts and
 // two-tone are left to the quiet cycles)
@@ -590,7 +635,7 @@ static void quietCycles(const struct Pokey* p, uint8_t lazyMask, uint16_t* quiet
 		*quietOut = *irqOut = 0;
 		return;
 	}
-	uint8_t const quietMask = ~lazyMask & 15;
+	uint8_t const quietMask = ~lazyMask & 15, carryMask = lazyMask >> 4;
 	uint8_t irqMask = 0;
 	bool const irqOwn = !(p->irqen & 0x18) && !(p->skctl & 8);
 	if (irqOwn) {
@@ -623,7 +668,9 @@ static void quietCycles(const struct Pokey* p, uint8_t lazyMask, uint16_t* quiet
 			continue;
 		}
 		uint32_t cycles;
-		if (p->borrow[i]) {
+		if (carryMask >> i & 1) {
+			cycles = carryCycles(p, i);
+		} else if (p->borrow[i]) {
 			cycles = p->borrow[i] - 1u;
 		} else if (!counting(p, i)) {
 			continue;
