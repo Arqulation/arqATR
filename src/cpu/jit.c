@@ -658,6 +658,8 @@ void jitFlush(struct Jit* jit) {
 	memset(jit->codeMap, 0, 0x10000);
 	jit->codeNext = jit->codeStart;
 	jit->flushes++;
+	jit->codeRamTop = jit->io.ramTop;
+	jit->codeSaving = jit->io.saving;
 }
 
 // Puts a block compiled from ROM aside while its chunks show something else: no jumps reach it, but
@@ -762,7 +764,6 @@ void jitMemory(struct Jit* jit, uint32_t ramTop, int saving) {
 	if (jit->io.ramTop != ramTop || jit->io.saving != saving) {
 		jit->io.ramTop = ramTop;
 		jit->io.saving = saving;
-		jitFlush(jit);
 		// Compiled code running was made for the old ones: it stops at the end of the instruction
 		jit->leave = 1;
 	}
@@ -1006,6 +1007,15 @@ bool jitRun(struct Jit* jit) {
 	if (busy(c)) {
 		return false;
 	}
+	if (jit->io.ramTop != jit->codeRamTop || jit->io.saving != jit->codeSaving) {
+		// Memory isn't mapped as the code was compiled for: the interpreter runs a while, as it
+		// is often mapped back after a few instructions
+		if (++jit->foreignSteps < FOREIGN_STEPS) {
+			return false;
+		}
+		jitFlush(jit);
+	}
+	jit->foreignSteps = 0;
 	void* entry = entryFor(jit, c->pc, true);
 	if (!entry) {
 		return false;

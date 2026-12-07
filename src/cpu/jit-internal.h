@@ -217,8 +217,14 @@ struct Jit {
 	// Blocks parked by page, and the chunks' flags
 	struct Block* parkedPages[256];
 	uint8_t chunkFlags[JIT_CHUNKS];
+	// The RAM top and fetch saving the code was compiled for, and the instructions the interpreter
+	// has run since they changed
+	uint32_t codeRamTop, foreignSteps;
+	int codeSaving;
 	uint64_t compiles, flushes, invalidations, steps, enters;
 };
+
+enum { FOREIGN_STEPS = 256 };
 
 // The backend's part
 bool backendInit(struct Jit* jit);
