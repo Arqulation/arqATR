@@ -1078,6 +1078,7 @@ bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* nam
 	bool superchip = false;
 	a->controller[0] = a26DetectController(rom, size, 0);
 	a->controller[1] = a26DetectController(rom, size, 1);
+	a->saveKey = a26DetectSaveKey(rom, size);
 	for (size_t i = 0; i < sizeof(games) / sizeof(games[0]); i++) {
 		if (memcmp(games[i].md5, digest, 16)) {
 			continue;

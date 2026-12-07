@@ -8,6 +8,7 @@
 #include "common/blip.h"
 #include "common/pokey.h"
 #include "common/riot.h"
+#include "common/savekey.h"
 #include "common/tiasound.h"
 #include "cpu/m6502.h"
 
@@ -69,6 +70,11 @@ struct A78 {
 	bool mariaFetch;
 	int soundLevel;
 	struct AtrInput input;
+	// MARIA's clocks since power-on
+	uint64_t time;
+	// A SaveKey (or AtariVox) in the second port, for games whose header asks for one
+	bool saveKey;
+	struct SaveKey key;
 	uint32_t colors[256];
 	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 	struct Blip blip;

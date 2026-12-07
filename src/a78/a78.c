@@ -321,6 +321,8 @@ static bool cartLoad(struct A78* a, const struct AtrGame* game, char* error, siz
 	a->pal = game->region == ATR_REGION_PAL;
 	if (headered) {
 		type = data[53] << 8 | data[54];
+		// The save device: bit 1 (or the second controller type 10) a SaveKey or AtariVox
+		a->saveKey = (data[58] & 2) || data[56] == 10;
 		if (game->region == ATR_REGION_AUTO) {
 			// Many headers leave the TV type at NTSC; a name that says PAL is believed over it
 			a->pal = (data[57] & 1) || nameHas(game->name, "(pal") || nameHas(game->name, "(europe");
@@ -600,6 +602,7 @@ static void advanceSlow(struct A78* a, int clocks) {
 		int step = next - a->lineClock < clocks ? next - a->lineClock : clocks;
 		a->lineClock += step;
 		a->done += (uint64_t) step;
+		a->time += (uint64_t) step;
 		clocks -= step;
 		// The RIOT's timer and POKEY run on the CPU's clock, halted or not
 		a->cycleClocks += step;
@@ -688,6 +691,7 @@ static inline void advance(struct A78* a, int clocks) {
 		if (!pokey || a->pokey.quiet >= cycles) {
 			a->lineClock += clocks;
 			a->done += (uint64_t) clocks;
+			a->time += (uint64_t) clocks;
 			a->cycleClocks = (a->cycleClocks + clocks) & 3;
 			riotClocks(&a->riot, (uint32_t) cycles);
 			if (pokey) {
@@ -862,6 +866,14 @@ static inline uint8_t busRead(struct A78* a, uint16_t address) {
 	return a->bus;
 }
 
+// The second port's clock (pin 4) and data (pin 3) lines after a write to SWCHA or SWACNT: an input
+// pin floats high, and the chip can pull the data line low
+static void saveKeyPort(struct A78* a) {
+	uint8_t lines = a->riot.outA | ~a->riot.ddrA;
+	saveKeyLines(&a->key, lines & 8, lines & 4, a->time);
+	riotInputA(&a->riot, (uint8_t) ((a->riot.inA & 0xF0) | 0x0B | (saveKeyData(&a->key) ? 4 : 0)));
+}
+
 static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 	cycle(a, address);
 #ifdef A78_IOLOG
@@ -902,6 +914,9 @@ static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 			a->ram[0x800 + address] = value;
 		} else if (low >= 0x80) {
 			riotWrite(&a->riot, address, value);
+			if (a->saveKey && !(address & 6)) {
+				saveKeyPort(a);
+			}
 		}
 	} else if (address < 0x480) {
 		cartWrite(a, address, value);
@@ -956,6 +971,9 @@ static void updateInput(struct A78* a) {
 		uint32_t b = a->input.port[i].buttons;
 		uint8_t pins = 0x0F & ~((b & A78_UP ? 1 : 0) | (b & A78_DOWN ? 2 : 0) | (b & A78_LEFT ? 4 : 0)
 			| (b & A78_RIGHT ? 8 : 0));
+		if (i && a->saveKey) {
+			pins = 0x0B | (saveKeyData(&a->key) ? 4 : 0);
+		}
 		swcha |= i ? pins : pins << 4;
 	}
 	riotInputA(&a->riot, swcha);
@@ -1110,6 +1128,8 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	a->lines = a->pal ? 313 : 263;
 	a->height = a->lines - 5 - A78_FIRST_LINE;
 	blipInit(&a->blip, a->pal ? 7093788.0 : 7159090.0, ATR_SAMPLE_RATE);
+	// The chip's 5 ms write, in MARIA's clocks
+	saveKeyInit(&a->key, a->pal ? 35469 : 35795);
 	makeColors(a);
 	updateInput(a);
 	power(a);
@@ -1233,6 +1253,10 @@ static uint8_t* memory(void* console, enum AtrMemory which, size_t* size) {
 		// What shows at $4000-$7FFF
 		*size = a->cart.ramSize > 0x4000 ? 0x4000 : a->cart.ramSize;
 		return *size ? a->cart.ram : NULL;
+	}
+	if (which == ATR_MEMORY_SAVE && a->saveKey) {
+		*size = sizeof(a->key.data);
+		return a->key.data;
 	}
 	if (which != ATR_MEMORY_RAM) {
 		return NULL;

@@ -137,3 +137,22 @@ enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port
 	}
 	return paddle ? A26_PADDLES : A26_JOYSTICK;
 }
+
+// A SaveKey or AtariVox: the start of an I2C transfer as the published drivers write it, the clock
+// and data lines raised on the right port, then made outputs. Stella's four patterns.
+bool a26DetectSaveKey(const uint8_t* rom, size_t size) {
+	static const uint8_t starts[4][9] = {
+		{ 0xA9, 0x08, 0x8D, 0x80, 0x02, 0xA9, 0x0C, 0x8D, 0x81 },
+		{ 0xA9, 0x18, 0x8D, 0x80, 0x02, 0x4A, 0x8D, 0x81, 0x02 },
+		{ 0xA2, 0x08, 0x8E, 0x80, 0x02, 0xA2, 0x0C, 0x8E, 0x81 },
+		{ 0xA9, 0x08, 0x8D, 0x80, 0x02, 0xEA, 0xA9, 0x0C, 0x8D },
+	};
+	for (int k = 0; k < 4; k++) {
+		for (size_t i = 0; i + 9 <= size; i++) {
+			if (!memcmp(rom + i, starts[k], 9)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}

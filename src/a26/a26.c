@@ -99,6 +99,14 @@ static inline uint8_t busRead(struct A26* a, uint16_t address) {
 	return value;
 }
 
+// The right port's clock (pin 4) and data (pin 3) lines after a write to SWCHA or SWACNT: an input
+// pin floats high, and the chip can pull the data line low
+static void saveKeyPort(struct A26* a) {
+	uint8_t lines = a->riot.outA | ~a->riot.ddrA;
+	saveKeyLines(&a->key, lines & 8, lines & 4, a->tia.clock / 3 + a->tiaOwed);
+	riotInputA(&a->riot, (uint8_t) ((a->riot.inA & 0xF0) | 0x0B | (saveKeyData(&a->key) ? 4 : 0)));
+}
+
 static inline void busWrite(struct A26* a, uint16_t address, uint8_t value) {
 	// A write waits out WSYNC only if it was strobed by this very instruction's earlier cycle,
 	// which no instruction does: RDY stops the CPU on reads
@@ -119,6 +127,9 @@ static inline void busWrite(struct A26* a, uint16_t address, uint8_t value) {
 		a->riot.ram[address & 0x7F] = value;
 	} else {
 		riotWrite(&a->riot, address, value);
+		if (a->saveKey && !(address & 6)) {
+			saveKeyPort(a);
+		}
 	}
 	a26CartWatch(a, address, value);
 }
@@ -386,6 +397,9 @@ static void updateInput(struct A26* a) {
 				| (b & A26_RIGHT ? 8 : 0));
 			break;
 		}
+		if (i && a->saveKey) {
+			pins = 0x0B | (saveKeyData(&a->key) ? 4 : 0);
+		}
 		swcha = i ? (swcha & 0xF0) | pins : (swcha & 0x0F) | pins << 4;
 	}
 	riotInputA(&a->riot, swcha);
@@ -464,6 +478,8 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	a->wanted[0] = a->controller[0];
 	a->wanted[1] = a->controller[1];
 	setRegion(a, pal);
+	// The chip's 5 ms write
+	saveKeyInit(&a->key, pal ? 5911 : 5966);
 	for (int p = 0; p < 4; p++) {
 		a->input.port[p].gunX = a->input.port[p].gunY = -1;
 	}
@@ -476,7 +492,7 @@ static void destroy(void* console) {
 	struct A26* a = console;
 	if (getenv("ATR_DEBUG")) {
 		static const char* const kinds[] = { "joystick", "paddles", "keypad", "driving", "genesis" };
-		fprintf(stderr, "ports %s/%s, ", kinds[a->controller[0]], kinds[a->controller[1]]);
+		fprintf(stderr, "ports %s/%s, ", kinds[a->controller[0]], a->saveKey ? "savekey" : kinds[a->controller[1]]);
 		fprintf(stderr, "board %s, %d lines, %s%s\n", a26CartName(a), a->lastLines, a->pal ? "PAL" : "NTSC",
 			a->cpu.jammed ? ", CPU jammed" : "");
 	}
@@ -655,6 +671,10 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 
 static uint8_t* memory(void* console, enum AtrMemory which, size_t* size) {
 	struct A26* a = console;
+	if (which == ATR_MEMORY_SAVE && a->saveKey) {
+		*size = sizeof(a->key.data);
+		return a->key.data;
+	}
 	if (which != ATR_MEMORY_RAM) {
 		return NULL;
 	}

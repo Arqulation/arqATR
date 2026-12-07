@@ -7,6 +7,7 @@
 #include "atr.h"
 #include "common/blip.h"
 #include "common/riot.h"
+#include "common/savekey.h"
 #include "common/tiasound.h"
 #include "cpu/m6502.h"
 
@@ -162,6 +163,9 @@ struct A26 {
 	bool knownPal;
 	// The driving controllers' positions, in quarter turns of their wheel's code
 	int32_t wheel[2];
+	// A SaveKey (or AtariVox) in the right port, for games whose code talks to one
+	bool saveKey;
+	struct SaveKey key;
 	bool pal, palColors;
 	// The frame being drawn as colour numbers, and the last whole one as pixels
 	uint8_t lines[A26_MAX_LINES][TIA_WIDTH];
@@ -211,6 +215,7 @@ void tiaWrite(struct A26* a, uint16_t address, uint8_t value);
 
 // controllers.c: the controller a game's code reads from a port (0 left, 1 right)
 enum A26Controller a26DetectController(const uint8_t* rom, size_t size, int port);
+bool a26DetectSaveKey(const uint8_t* rom, size_t size);
 
 // cart.c
 // The board whose music the TIA samples

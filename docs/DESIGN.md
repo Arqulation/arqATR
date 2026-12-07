@@ -13,7 +13,7 @@ src/cpu/           the 6502 (m6502.inc), included by each console with its own b
                    recompiler that Balanced and Fast run in its place (jit.c, with a backend for
                    x86-64 in x64/ and for AArch64 in a64/; nojit.c for other hosts)
 src/common/        what consoles share: the sound resampler (blip), and chips more than one console
-                   has (TIA sound, RIOT, POKEY) once a second console needs them
+                   has (TIA sound, RIOT, POKEY, the SaveKey's EEPROM) once a second console needs them
 src/a26/           Atari 2600: 6507, TIA, RIOT, cartridge boards
 src/a8/            Atari 5200 and 400/800/XL/XE: Sally, ANTIC, GTIA, POKEY; the computers' PIA,
                    cartridges (cart.c), an 810 disk drive on the serial bus (sio.c), the program
