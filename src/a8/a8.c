@@ -2,8 +2,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a8.h"
+#include "cpu/jit.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1473,9 +1475,20 @@ static const uint8_t* pageAt(struct A8* a, int page) {
 	return ramAt(a, address, false);
 }
 
+static void jitMapAt(struct A8* a, unsigned chunk);
+
 static void pages(struct A8* a) {
 	for (int i = 0; i < 256; i++) {
-		a->page[i] = pageAt(a, i);
+		const uint8_t* page = pageAt(a, i);
+		if (page == a->page[i]) {
+			continue;
+		}
+		a->page[i] = page;
+		if (a->jit) {
+			for (unsigned k = 0; k < 0x100 >> JIT_CHUNK_SHIFT; k++) {
+				jitMapAt(a, ((unsigned) i << 8 >> JIT_CHUNK_SHIFT) + k);
+			}
+		}
 	}
 }
 
@@ -1553,6 +1566,9 @@ static void computerWrite(struct A8* a, uint16_t address, uint8_t value) {
 			}
 		}
 		*ramAt(a, address, false) = value;
+		if (a->jitMap && a->jitMap[address]) {
+			jitWritten(a->jit, address, 1);
+		}
 		return;
 	}
 	switch (address >> 8) {
@@ -1591,6 +1607,9 @@ static inline void store(struct A8* a, uint16_t address, uint8_t value) {
 	}
 	if (address < 0x4000) {
 		a->ram[address] = value;
+		if (a->jitMap && a->jitMap[address]) {
+			jitWritten(a->jit, address, 1);
+		}
 	} else if (address < 0xC000) {
 		if (a->bountyBob) {
 			bountyBob(a, address);
@@ -1758,6 +1777,100 @@ static inline void balancedWrite(struct A8* a, uint16_t address, uint8_t value) 
 #define M6502_WR(m, a, v) balancedWrite(m, a, v)
 #define M6502_NAME(x) a8BalancedCpu##x
 #include "cpu/m6502.inc"
+
+// --- The recompiler, in Balanced and Fast: compiled code's cycles are owed as Balanced's plain
+// accesses are, and it looks at the machine when they no longer fit or after an I/O access
+
+static void jitSync(struct A8* a) {
+	a->owed += (int) (a->ticks - a->done);
+	a->done = a->ticks;
+}
+
+// One instruction on the interpreter, and the owed cycles run if they no longer fit
+static void jitStep(struct A8* a) {
+	jitSync(a);
+	a8BalancedCpuStep(a, &a->cpu);
+	if (a->owed > a->owedFit) {
+		runOwed(a);
+		owedFit(a);
+	}
+}
+
+static void jitStepAt(void* console) {
+	struct A8* a = console;
+	jitSync(a);
+	a8BalancedCpuStep(a, &a->cpu);
+}
+
+static uint64_t jitDue(void* console, bool* leave) {
+	struct A8* a = console;
+	jitSync(a);
+	if (a->owed > a->owedFit) {
+		runOwed(a);
+		owedFit(a);
+	}
+	*leave = a->frameDone;
+	return a->ticks + (uint64_t) (a->owedFit - a->owed) + 1;
+}
+
+static uint64_t jitIoDue(void* console) {
+	struct A8* a = console;
+	return a->frameDone || a->owed > a->owedFit ? 0 : a->ticks + (uint64_t) (a->owedFit - a->owed) + 1;
+}
+
+// A page with nothing plain to it, or an I/O write, as balancedRead and balancedWrite take them
+static uint8_t jitRead(void* console, uint16_t address) {
+	struct A8* a = console;
+	jitSync(a);
+	uint8_t value = balancedRead(a, address);
+	a->done = ++a->ticks;
+	return value;
+}
+
+static void jitWrite(void* console, uint16_t address, uint8_t value) {
+	struct A8* a = console;
+	jitSync(a);
+	balancedWrite(a, address, value);
+	a->done = ++a->ticks;
+}
+
+// Plain memory by 64-byte chunk: what the page table reads, written directly where that is the RAM
+static void jitMapAt(struct A8* a, unsigned chunk) {
+	unsigned address = chunk << JIT_CHUNK_SHIFT;
+	const uint8_t* page = a->page[address >> 8];
+	const uint8_t* read = page ? page + (address & 0xFF) : NULL;
+	bool ram = read >= a->ram && read < a->ram + sizeof(a->ram);
+	jitMapChunk(a->jit, chunk, read, ram ? (uint8_t*) read : NULL, read);
+}
+
+static void jitMapAll(struct A8* a) {
+	for (unsigned chunk = 0; chunk < JIT_CHUNKS; chunk++) {
+		jitMapAt(a, chunk);
+	}
+}
+
+static void jitStart(struct A8* a) {
+	struct JitConsole io = {
+		.console = a,
+		.cpu = &a->cpu,
+		.ticks = &a->ticks,
+		.cmos = 0,
+		.accessTicks = 1,
+		.open = &a->jitOpen,
+		.bus = &a->bus,
+		.step = jitStepAt,
+		.due = jitDue,
+		.ioDue = jitIoDue,
+		.read = jitRead,
+		.write = jitWrite,
+	};
+	a->done = a->ticks;
+	a->jit = jitCreate(&io);
+	if (a->jit) {
+		jitMapAll(a);
+		a->jitMap = jitCodeMap(a->jit);
+	}
+}
 
 // GTIA's colours: 16 hues around the subcarrier's phase at 16 brightnesses
 static void makeColors(struct A8* a) {
@@ -1933,6 +2046,9 @@ static void power(struct A8* a) {
 	a->typeHeld = 0;
 	a->typeWait = 0;
 	pages(a);
+	if (a->jit) {
+		jitFlush(a->jit);
+	}
 	a8CpuReset(a, &a->cpu);
 }
 
@@ -2221,6 +2337,7 @@ static void destroy(void* console) {
 	}
 	free(a->xex);
 	free(a->tape);
+	jitDestroy(a->jit);
 	free(a);
 }
 
@@ -2245,6 +2362,13 @@ static void run(void* console, const struct AtrInput* input) {
 	}
 	a->frameDone = false;
 	a->pokey.fast = atrMode == ATR_FAST;
+	if (atrMode == ATR_EXACT) {
+		jitDestroy(a->jit);
+		a->jit = NULL;
+		a->jitMap = NULL;
+	} else if (!a->jit) {
+		jitStart(a);
+	}
 	static long trace = -1;
 	if (trace < 0) {
 		trace = getenv("ATR_TRACE") ? atol(getenv("ATR_TRACE")) : 0;
@@ -2256,11 +2380,17 @@ static void run(void* console, const struct AtrInput* input) {
 				a->cpu.s, a->cpu.p, a->antic.line, a->cycle);
 		}
 		if (a->xexPhase && a->xexPhase != A8_XEX_DONE) {
+			jitSync(a);
 			runOwed(a);
 			xexStep(a);
 		}
 		if (atrMode == ATR_EXACT) {
 			a8CpuStep(a, &a->cpu);
+		} else if (a->jit) {
+			if (!trace && (!a->xexPhase || a->xexPhase == A8_XEX_DONE) && jitRun(a->jit)) {
+				continue;
+			}
+			jitStep(a);
 		} else {
 			a8BalancedCpuStep(a, &a->cpu);
 			if (a->owed > a->owedFit) {
@@ -2269,6 +2399,7 @@ static void run(void* console, const struct AtrInput* input) {
 			}
 		}
 	}
+	jitSync(a);
 	blipEnd(&a->blip, (uint32_t) a->lines * LINE_CYCLES);
 }
 
@@ -2292,18 +2423,20 @@ static double fps(void* console) {
 	return (a->pal ? 1773447.0 : 1789772.5) / LINE_CYCLES / a->lines;
 }
 
+enum { STATE_SIZE = offsetof(struct A8, jit) };
+
 static size_t stateSize(void* console) {
-	return sizeof(struct A8);
+	return STATE_SIZE;
 }
 
 static bool stateSave(void* console, uint8_t* data) {
-	memcpy(data, console, sizeof(struct A8));
+	memcpy(data, console, STATE_SIZE);
 	return true;
 }
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A8* a = console;
-	if (size != sizeof(struct A8)) {
+	if (size != STATE_SIZE) {
 		return false;
 	}
 	uint8_t* rom = a->rom;
@@ -2311,7 +2444,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(disks, a->disk, sizeof(disks));
 	uint8_t* xex = a->xex;
 	uint8_t* tape = a->tape;
-	memcpy(a, data, sizeof(*a));
+	memcpy(a, data, STATE_SIZE);
 	a->rom = rom;
 	a->xex = xex;
 	a->tape = tape;
@@ -2319,6 +2452,11 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	// Older states have padding there
 	a->pokey.irqLater = 0;
 	pages(a);
+	if (a->jit) {
+		jitMapAll(a);
+		jitFlush(a->jit);
+	}
+	a->done = a->ticks;
 	return true;
 }
 

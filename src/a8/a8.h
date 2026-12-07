@@ -233,6 +233,12 @@ struct A8 {
 	// Where the loader is in the file, and what it is doing (A8_XEX_*)
 	uint32_t xexAt;
 	uint8_t xexPhase;
+	// Not in save states: the recompiler (Balanced and Fast) and the CPU cycles compiled code has run,
+	// and how many of them are counted in owed
+	struct Jit* jit;
+	const uint8_t* jitMap;
+	uint64_t ticks, done;
+	bool jitOpen;
 };
 
 enum { A8_XEX_NONE, A8_XEX_WAIT, A8_XEX_LOAD, A8_XEX_INIT, A8_XEX_DONE };
