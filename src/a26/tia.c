@@ -62,14 +62,17 @@ static inline void setDivider(struct TiaObject* o, uint8_t divider) {
 	o->trip = divider == 1 ? 0 : 1;
 }
 
-static inline void playerOutput(struct Tia* t, int i) {
-	struct TiaObject* o = &t->p[i];
-	o->on = o->rendering && o->render >= (int8_t) o->trip && (t->pattern[i] >> o->sample & 1);
+static inline bool playerShows(const struct TiaObject* o, uint8_t pattern) {
+	return o->rendering && o->render >= (int8_t) o->trip && (pattern >> o->sample & 1);
 }
 
-static void playerTick(struct Tia* t, int i) {
-	struct TiaObject* o = &t->p[i];
-	playerOutput(t, i);
+static inline void playerOutput(struct Tia* t, int i) {
+	t->p[i].on = playerShows(&t->p[i], t->pattern[i]);
+}
+
+// A player's clock; returns its output
+static inline bool playerStep(struct TiaObject* o, uint8_t pattern) {
+	bool on = playerShows(o, pattern);
 	uint8_t copy = decode(o->decodes, o->counter);
 	if (copy) {
 		o->rendering = true;
@@ -100,25 +103,29 @@ static void playerTick(struct Tia* t, int i) {
 	if (++o->counter >= TIA_WIDTH) {
 		o->counter = 0;
 	}
+	return on;
+}
+
+static void playerTick(struct Tia* t, int i) {
+	t->p[i].on = playerStep(&t->p[i], t->pattern[i]);
 }
 
 // A missile's clock; regular is false for one of HMOVE's extra clocks. A regular clock arriving
 // while HMOVE is still rippling can cut the missile short or widen it (the Cosmic Ark stars).
-static void missileTick(struct Tia* t, int i, bool regular) {
-	struct TiaObject* o = &t->m[i];
+static inline bool missileStep(struct TiaObject* o, int hctr, bool enabled, bool resmp, bool regular) {
 	bool starfield = o->moving && regular;
 	bool visible = o->rendering && (o->render >= 0
-		|| (starfield && o->render == -1 && o->width < 4 && (t->hctr + 1) % 4 == 3));
-	o->on = visible && t->enam[i] && !t->resmp[i];
+		|| (starfield && o->render == -1 && o->width < 4 && (hctr + 1) % 4 == 3));
+	bool on = visible && enabled && !resmp;
 	uint8_t copy = decode(o->decodes, o->counter);
-	if (copy && !t->resmp[i]) {
+	if (copy && !resmp) {
 		o->rendering = true;
 		o->render = MISSILE_LATENCY;
 		o->copy = copy;
 	} else if (o->rendering) {
 		if (o->render == -1) {
 			if (starfield) {
-				switch ((t->hctr + 1) % 4) {
+				switch ((hctr + 1) % 4) {
 				case 3:
 					o->effectiveWidth = o->width == 1 ? 2 : o->width;
 					if (o->width < 4) {
@@ -143,12 +150,15 @@ static void missileTick(struct Tia* t, int i, bool regular) {
 	if (++o->counter >= TIA_WIDTH) {
 		o->counter = 0;
 	}
+	return on;
 }
 
-static void ballTick(struct Tia* t, bool regular) {
-	struct TiaObject* o = &t->bl;
-	bool signal = o->rendering && o->render >= 0;
-	o->on = signal && (t->vdelBl ? t->enablOld : t->enablNew);
+static void missileTick(struct Tia* t, int i, bool regular) {
+	t->m[i].on = missileStep(&t->m[i], t->hctr, t->enam[i], t->resmp[i], regular);
+}
+
+static inline bool ballStep(struct TiaObject* o, bool enabled, bool regular) {
+	bool on = o->rendering && o->render >= 0 && enabled;
 	bool starfield = o->moving && regular;
 	if (o->counter == 156) {
 		o->rendering = true;
@@ -164,6 +174,11 @@ static void ballTick(struct Tia* t, bool regular) {
 	if (++o->counter >= TIA_WIDTH) {
 		o->counter = 0;
 	}
+	return on;
+}
+
+static void ballTick(struct Tia* t, bool regular) {
+	t->bl.on = ballStep(&t->bl, t->vdelBl ? t->enablOld : t->enablNew, regular);
 }
 
 // HMOVE's extra clocks: one every four colour clocks, to each object until its count is reached.
@@ -224,11 +239,15 @@ static inline void playfieldTick(struct Tia* t, int x) {
 	}
 }
 
-static inline void collide(struct Tia* t) {
-	bool p0 = t->p[0].on, p1 = t->p[1].on, m0 = t->m[0].on, m1 = t->m[1].on, bl = t->bl.on, pf = t->pfOn;
-	if (!(p0 | p1 | m0 | m1 | bl)) {
-		return;
-	}
+// What is on at a clock, as bits; RIGHT is the playfield's right half (score mode's colour)
+enum { ON_P0 = 1, ON_P1 = 2, ON_M0 = 4, ON_M1 = 8, ON_BL = 16, ON_PF = 32, ON_RIGHT = 64 };
+
+static inline unsigned onBits(const struct Tia* t) {
+	return (unsigned) t->p[0].on | t->p[1].on << 1 | t->m[0].on << 2 | t->m[1].on << 3 | t->bl.on << 4 | t->pfOn << 5;
+}
+
+static uint16_t collisions(unsigned on) {
+	bool p0 = on & ON_P0, p1 = on & ON_P1, m0 = on & ON_M0, m1 = on & ON_M1, bl = on & ON_BL, pf = on & ON_PF;
 	uint16_t c = 0;
 	c |= m0 && p1 ? CX_M0P1 : 0;
 	c |= m0 && p0 ? CX_M0P0 : 0;
@@ -245,14 +264,20 @@ static inline void collide(struct Tia* t) {
 	c |= bl && pf ? CX_BLPF : 0;
 	c |= p0 && p1 ? CX_P0P1 : 0;
 	c |= m0 && m1 ? CX_M0M1 : 0;
-	t->collisions |= c;
+	return c;
 }
 
-static inline uint8_t pixel(const struct Tia* t, int x) {
-	bool pm0 = t->p[0].on || t->m[0].on, pm1 = t->p[1].on || t->m[1].on;
+static uint16_t collisionTable[64];
+
+static inline void collide(struct Tia* t) {
+	t->collisions |= collisionTable[onBits(t)];
+}
+
+static uint8_t pixel(const struct Tia* t, unsigned on) {
+	bool pm0 = on & (ON_P0 | ON_M0), pm1 = on & (ON_P1 | ON_M1);
 	if (t->pfPriority) {
 		// The playfield and ball in front of the players
-		if (t->pfOn || t->bl.on) {
+		if (on & (ON_PF | ON_BL)) {
 			return t->colupf;
 		}
 		return pm0 ? t->colup[0] : pm1 ? t->colup[1] : t->colubk;
@@ -263,11 +288,26 @@ static inline uint8_t pixel(const struct Tia* t, int x) {
 	if (pm1) {
 		return t->colup[1];
 	}
-	if (t->pfOn) {
+	if (on & ON_PF) {
 		// Score mode: each half of the playfield in its player's colour
-		return t->score ? t->colup[x >= 80] : t->colupf;
+		return t->score ? t->colup[(on & ON_RIGHT) != 0] : t->colupf;
 	}
-	return t->bl.on ? t->colupf : t->colubk;
+	return on & ON_BL ? t->colupf : t->colubk;
+}
+
+// Every pixel() for the colours and modes last asked for
+static const uint8_t* pixels(const struct Tia* t) {
+	static uint8_t table[128];
+	static uint64_t key = UINT64_MAX;
+	uint64_t k = t->colup[0] | t->colup[1] << 8 | t->colupf << 16 | (uint32_t) t->colubk << 24
+		| (uint64_t) t->score << 32 | (uint64_t) t->pfPriority << 33;
+	if (k != key) {
+		key = k;
+		for (unsigned on = 0; on < 128; on++) {
+			table[on] = pixel(t, on);
+		}
+	}
+	return table;
 }
 
 static void delayed(struct A26* a, uint8_t reg, uint8_t value) {
@@ -375,24 +415,49 @@ static void nextLine(struct A26* a) {
 	}
 }
 
-static void clock(struct A26* a) {
+// The sound circuit's two phases, twice a line
+static void sound(struct A26* a, int hctr, uint32_t frameClock) {
 	struct Tia* t = &a->tia;
-	if (t->queued) {
-		int kept = 0;
-		int count = t->queued;
-		for (int i = 0; i < count; i++) {
-			if (t->queue[i].delay-- == 0) {
-				delayed(a, t->queue[i].reg, t->queue[i].value);
-			} else {
-				t->queue[kept++] = t->queue[i];
-			}
+	switch (hctr) {
+	case 9:
+	case 81:
+		tiaSoundPhase0(&t->sound);
+		break;
+	case 37:
+	case 149: {
+		tiaSoundPhase1(&t->sound);
+		int level = tiaSoundLevel(&t->sound) + a26CartSound(a) * 600;
+		if (level != t->soundLevel) {
+			blipDelta2(&a->blip, frameClock, level - t->soundLevel, level - t->soundLevel);
+			t->soundLevel = level;
 		}
-		// Anything a delayed write pushed sits after count
-		for (int i = count; i < t->queued; i++) {
+		break;
+	}
+	}
+}
+
+// Writes whose clock has come take effect
+static void land(struct A26* a) {
+	struct Tia* t = &a->tia;
+	int kept = 0;
+	int count = t->queued;
+	for (int i = 0; i < count; i++) {
+		if (t->queue[i].delay-- == 0) {
+			delayed(a, t->queue[i].reg, t->queue[i].value);
+		} else {
 			t->queue[kept++] = t->queue[i];
 		}
-		t->queued = kept;
 	}
+	// Anything a delayed write pushed sits after count
+	for (int i = count; i < t->queued; i++) {
+		t->queue[kept++] = t->queue[i];
+	}
+	t->queued = kept;
+}
+
+// A clock, after the writes landing on it
+static void tick(struct A26* a) {
+	struct Tia* t = &a->tia;
 	if (t->movement && !(t->hctr & 3)) {
 		movementTick(t);
 	}
@@ -439,29 +504,13 @@ static void clock(struct A26* a) {
 		}
 		ballTick(t, true);
 		if (x >= 0 && x < TIA_WIDTH && t->line < A26_MAX_LINES) {
-			a->lines[t->line][x] = t->vblank ? 0 : pixel(t, x);
+			a->lines[t->line][x] = t->vblank ? 0 : pixel(t, onBits(t) | (x >= 80 ? ON_RIGHT : 0));
 		}
 	}
 	if (!t->vblank) {
 		collide(t);
 	}
-	// The sound circuit's two phases, twice a line
-	switch (t->hctr) {
-	case 9:
-	case 81:
-		tiaSoundPhase0(&t->sound);
-		break;
-	case 37:
-	case 149: {
-		tiaSoundPhase1(&t->sound);
-		int level = tiaSoundLevel(&t->sound) + a26CartSound(a) * 600;
-		if (level != t->soundLevel) {
-			blipDelta2(&a->blip, t->frameClock, level - t->soundLevel, level - t->soundLevel);
-			t->soundLevel = level;
-		}
-		break;
-	}
-	}
+	sound(a, t->hctr, t->frameClock);
 	t->clock++;
 	t->frameClock++;
 	if (++t->hctr >= TIA_LINE) {
@@ -482,86 +531,243 @@ static void startTable(void) {
 			startIn[n][c] = k;
 		}
 	}
+	for (unsigned on = 0; on < 64; on++) {
+		collisionTable[on] = collisions(on);
+	}
 }
 
-// How many of the coming clocks only the playfield draws: no object is drawing, moving or about
-// to start, no write is waiting, and the sound and the line's end are further on
-static int quietClocks(const struct Tia* t, int clocks) {
-	if (t->queued || t->movement) {
-		return 0;
+// The clocks before the first waiting write lands
+static inline int queueClocks(const struct Tia* t) {
+	int n = TIA_LINE;
+	for (int i = 0; i < t->queued; i++) {
+		n = t->queue[i].delay < n ? t->queue[i].delay : n;
 	}
-	if (t->hblank) {
-		// Blanking: nothing moves, so the objects' outputs and collisions stay as they are, up to
-		// the line's start, the sound's phases and blanking's end
-		int h = t->hctr, end = h <= 9 ? 9 : h <= 37 ? 37 : TIA_HBLANK - 1;
-		if (!h || h >= end) {
+	return n;
+}
+
+// A stretch of clocks in which no waiting write landed
+static inline void queueWait(struct Tia* t, int n) {
+	for (int i = 0; i < t->queued; i++) {
+		t->queue[i].delay = (int8_t) (t->queue[i].delay - n);
+	}
+}
+
+// Blanking: nothing moves but on HMOVE's clocks (every fourth), so the objects' outputs and
+// collisions stay as they are, up to those, the line's start, the sound's phases and blanking's end
+static int blankClocks(const struct Tia* t, int clocks) {
+	int h = t->hctr, end = h <= 9 ? 9 : h <= 37 ? 37 : TIA_HBLANK - 1;
+	if (t->movement) {
+		if (!(h & 3)) {
 			return 0;
 		}
-		return clocks < end - h ? clocks : end - h;
+		end = end < (h | 3) + 1 ? end : (h | 3) + 1;
 	}
-	if (t->p[0].rendering || t->p[1].rendering || t->m[0].rendering || t->m[1].rendering || t->bl.rendering) {
+	if (!h || h >= end) {
 		return 0;
 	}
-	int n = clocks < TIA_LINE - 1 - t->hctr ? clocks : TIA_LINE - 1 - t->hctr;
-	if (t->hctr <= 81) {
-		n = n < 81 - t->hctr ? n : 81 - t->hctr;
-	} else if (t->hctr <= 149) {
-		n = n < 149 - t->hctr ? n : 149 - t->hctr;
-	}
-	for (int i = 0; i < 2; i++) {
-		int k = startIn[t->p[i].decodes][t->p[i].counter];
-		n = n < k ? n : k;
-		if (!t->resmp[i]) {
-			k = startIn[t->m[i].decodes][t->m[i].counter];
-			n = n < k ? n : k;
-		}
-	}
-	int k = startIn[8][t->bl.counter];
-	return n < k ? n : k;
+	return clocks < end - h ? clocks : end - h;
 }
 
-static void quiet(struct A26* a, int n) {
+static void blank(struct A26* a, int n) {
 	struct Tia* t = &a->tia;
-	if (t->hblank) {
-		playerOutput(t, 0);
-		playerOutput(t, 1);
-		if (!t->vblank) {
-			collide(t);
-		}
-		t->hctr += n;
-		t->clock += n;
-		t->frameClock += n;
-		return;
-	}
-	t->p[0].on = t->p[1].on = t->m[0].on = t->m[1].on = t->bl.on = false;
-	uint8_t* line = t->line < A26_MAX_LINES ? a->lines[t->line] : NULL;
-	int x = t->hctr - TIA_HBLANK - t->hctrDelta;
-	for (int k = 0; k < n; k++, x++) {
-		playfieldTick(t, x);
-		if (line && x >= 0 && x < TIA_WIDTH) {
-			line[x] = t->vblank ? 0 : !t->pfOn ? t->colubk : t->pfPriority || !t->score ? t->colupf : t->colup[x >= 80];
-		}
-	}
-	struct TiaObject* objects[5] = { &t->p[0], &t->p[1], &t->m[0], &t->m[1], &t->bl };
-	for (int i = 0; i < 5; i++) {
-		int counter = objects[i]->counter + n;
-		objects[i]->counter = counter >= TIA_WIDTH ? counter - TIA_WIDTH : counter;
+	playerOutput(t, 0);
+	playerOutput(t, 1);
+	if (!t->vblank) {
+		collide(t);
 	}
 	t->hctr += n;
 	t->clock += n;
 	t->frameClock += n;
 }
 
-void tiaClocks(struct A26* a, int clocks) {
-	while (clocks > 0) {
-		int n = quietClocks(&a->tia, clocks);
-		if (n) {
-			quiet(a, n);
-			clocks -= n;
-		} else {
-			clock(a);
-			clocks--;
+// An idle object's clocks only move its counter
+static inline void idle(struct TiaObject* o, int clocks) {
+	int counter = o->counter + clocks;
+	o->counter = counter >= TIA_WIDTH ? counter - TIA_WIDTH : counter;
+}
+
+// Each object over a stretch of visible clocks, on its own: idle clocks are skipped up to its next
+// start, and each clock it's on sets its bit in on[]
+static bool playerSpan(struct Tia* t, int i, int n, uint8_t* on) {
+	struct TiaObject o = t->p[i];
+	uint8_t pattern = t->pattern[i];
+	bool last = false, any = false;
+	for (int k = 0; k < n;) {
+		if (!o.rendering) {
+			int start = startIn[o.decodes][o.counter];
+			if (start >= n - k) {
+				idle(&o, n - k);
+				last = false;
+				break;
+			}
+			idle(&o, start);
+			k += start;
 		}
+		last = playerStep(&o, pattern);
+		any |= last;
+		on[k++] |= last ? (uint8_t) (ON_P0 << i) : 0;
+	}
+	o.on = last;
+	t->p[i] = o;
+	return any;
+}
+
+static bool missileSpan(struct Tia* t, int i, int n, uint8_t* on) {
+	struct TiaObject o = t->m[i];
+	bool enabled = t->enam[i], last = false, any = false;
+	for (int k = 0; k < n;) {
+		if (!o.rendering) {
+			int start = startIn[o.decodes][o.counter];
+			if (start >= n - k) {
+				idle(&o, n - k);
+				last = false;
+				break;
+			}
+			idle(&o, start);
+			k += start;
+		}
+		last = missileStep(&o, t->hctr + k, enabled, false, true);
+		any |= last;
+		on[k++] |= last ? (uint8_t) (ON_M0 << i) : 0;
+	}
+	o.on = last;
+	t->m[i] = o;
+	return any;
+}
+
+static bool ballSpan(struct Tia* t, int n, uint8_t* on) {
+	struct TiaObject o = t->bl;
+	bool enabled = t->vdelBl ? t->enablOld : t->enablNew, last = false, any = false;
+	for (int k = 0; k < n;) {
+		if (!o.rendering) {
+			int start = startIn[8][o.counter];
+			if (start >= n - k) {
+				idle(&o, n - k);
+				last = false;
+				break;
+			}
+			idle(&o, start);
+			k += start;
+		}
+		last = ballStep(&o, enabled, true);
+		any |= last;
+		on[k++] |= last ? ON_BL : 0;
+	}
+	o.on = last;
+	t->bl = o;
+	return any;
+}
+
+// The playfield's 40 columns, the right half's reflected or not
+static uint64_t playfieldColumns(uint32_t pf, bool reflect) {
+	uint32_t right = pf;
+	if (reflect) {
+		right = (right & 0x55555555) << 1 | (right >> 1 & 0x55555555);
+		right = (right & 0x33333333) << 2 | (right >> 2 & 0x33333333);
+		right = (right & 0x0F0F0F0F) << 4 | (right >> 4 & 0x0F0F0F0F);
+		right = (right & 0x00FF00FF) << 8 | (right >> 8 & 0x00FF00FF);
+		right = (right << 16 | right >> 16) >> 12;
+	}
+	return pf | (uint64_t) right << 20;
+}
+
+// Visible clocks with nothing moving, no missile locked to its player and no write landing: each
+// object runs on its own, then the pixels and collisions come from what was on
+static void draw(struct A26* a, int n) {
+	struct Tia* t = &a->tia;
+	uint8_t on[TIA_LINE];
+	int x = t->hctr - TIA_HBLANK - t->hctrDelta;
+	if (x >= 0 && x + n <= TIA_WIDTH) {
+		// The playfield by columns: a column starts every fourth clock, the right half's with the
+		// reflection latched at clock 79
+		if ((x <= 79 && 79 < x + n) || !x) {
+			t->pfReflectLatched = t->pfReflect;
+		}
+		uint64_t columns = playfieldColumns(t->pf, t->pfReflectLatched);
+		int k = 0;
+		for (; k < n && (x + k) & 3; k++) {
+			on[k] = (uint8_t) ((t->pfOn ? ON_PF : 0) | (x + k >= 80 ? ON_RIGHT : 0));
+		}
+		for (; k < n; k++) {
+			on[k] = (uint8_t) ((columns >> ((x + k) >> 2) & 1) << 5 | (x + k >= 80 ? ON_RIGHT : 0));
+		}
+		if (((x + n - 1) & ~3) >= x) {
+			t->pfOn = columns >> ((x + n - 1) >> 2) & 1;
+		}
+	} else {
+		for (int k = 0; k < n; k++) {
+			playfieldTick(t, x + k);
+			on[k] = (uint8_t) ((t->pfOn ? ON_PF : 0) | (x + k >= 80 ? ON_RIGHT : 0));
+		}
+	}
+	bool objects = playerSpan(t, 0, n, on);
+	objects |= playerSpan(t, 1, n, on);
+	objects |= missileSpan(t, 0, n, on);
+	objects |= missileSpan(t, 1, n, on);
+	objects |= ballSpan(t, n, on);
+	int from = x < 0 ? -x : 0, to = TIA_WIDTH - x < n ? TIA_WIDTH - x : n;
+	uint8_t* line = t->line < A26_MAX_LINES ? a->lines[t->line] : NULL;
+	if (t->vblank) {
+		for (int k = from; line && k < to; k++) {
+			line[x + k] = 0;
+		}
+	} else {
+		uint16_t c = 0;
+		for (int k = 0; objects && k < n; k++) {
+			c |= collisionTable[on[k] & 63];
+		}
+		t->collisions |= c;
+		const uint8_t* table = pixels(t);
+		for (int k = from; line && k < to; k++) {
+			line[x + k] = table[on[k]];
+		}
+	}
+	static const int phases[2] = { 81, 149 };
+	for (int i = 0; i < 2; i++) {
+		if (t->hctr <= phases[i] && phases[i] < t->hctr + n) {
+			sound(a, phases[i], t->frameClock + (uint32_t) (phases[i] - t->hctr));
+		}
+	}
+	t->hctr += n;
+	t->clock += n;
+	t->frameClock += n;
+	if (t->hctr >= TIA_LINE) {
+		nextLine(a);
+	}
+}
+
+void tiaClocks(struct A26* a, int clocks) {
+	struct Tia* t = &a->tia;
+	while (clocks > 0) {
+		// The writes landing on this clock first; the stretch then ends before the next one lands
+		int landed = 0, n = clocks;
+		if (t->queued) {
+			if (!queueClocks(t)) {
+				land(a);
+				landed = 1;
+			}
+			if (t->queued) {
+				int k = queueClocks(t) + landed;
+				n = n < k ? n : k;
+			}
+		}
+		if (t->hblank) {
+			n = blankClocks(t, n);
+			if (n) {
+				blank(a, n);
+			}
+		} else if (!t->movement && !t->resmp[0] && !t->resmp[1]) {
+			n = n < TIA_LINE - t->hctr ? n : TIA_LINE - t->hctr;
+			draw(a, n);
+		} else {
+			n = 0;
+		}
+		if (!n) {
+			tick(a);
+			n = 1;
+		}
+		queueWait(t, n - landed);
+		clocks -= n;
 	}
 }
 
