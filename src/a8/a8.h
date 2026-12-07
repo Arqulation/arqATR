@@ -239,6 +239,9 @@ struct A8 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	// What the map mode playfield was last made from: the lines of a row make the same one
+	uint8_t pfKey[52];
+	bool pfKeyed;
 };
 
 enum { A8_XEX_NONE, A8_XEX_WAIT, A8_XEX_LOAD, A8_XEX_INIT, A8_XEX_DONE };

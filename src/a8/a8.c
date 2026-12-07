@@ -407,20 +407,32 @@ static inline void copyClocks(uint8_t* to, const uint8_t* from, int count) {
 
 static void playfield(struct A8* a, struct Playfield* pf) {
 	struct Antic* n = &a->antic;
-	memset(pf->reg, COLBK, sizeof(pf->reg));
-	memset(pf->hires, 0, sizeof(pf->hires));
-	memset(pf->value, 0, sizeof(pf->value));
 	uint8_t mode = n->instruction & 15;
-	pf->hiresLine = mode == 2 || mode == 3 || mode == 15;
 	int width = n->dmactl & 3;
-	if (mode < 2 || !width) {
-		pf->hiresLine = false;
-		return;
-	}
 	// The bytes shown come from ANTIC's line buffer, whatever the row fetched: a row whose
 	// first line fetched nothing shows what an earlier one left there
 	static const uint8_t scale[4] = { 0, 4, 5, 6 };
 	int shown = modeBytes[mode] * scale[(n->instruction & 0x10) && width < 3 ? width + 1 : width] / 5;
+	if (pf == &a->pf) {
+		bool map = mode >= 8 && width;
+		uint8_t key[sizeof(a->pfKey)] = { n->instruction, (uint8_t) width, n->hscrol, (uint8_t) shown };
+		if (map) {
+			memcpy(key + 4, n->row, (size_t) shown);
+			if (a->pfKeyed && !memcmp(key, a->pfKey, 4 + (size_t) shown)) {
+				return;
+			}
+			memcpy(a->pfKey, key, sizeof(key));
+		}
+		a->pfKeyed = map;
+	}
+	memset(pf->reg, COLBK, sizeof(pf->reg));
+	memset(pf->hires, 0, sizeof(pf->hires));
+	memset(pf->value, 0, sizeof(pf->value));
+	pf->hiresLine = mode == 2 || mode == 3 || mode == 15;
+	if (mode < 2 || !width) {
+		pf->hiresLine = false;
+		return;
+	}
 	// Colour clocks the playfield covers, and where the fetched data starts
 	static const uint8_t starts[4] = { 0, 64, 48, 32 };
 	static const uint8_t ends[4] = { 0, 192, 208, 224 };
@@ -2051,6 +2063,7 @@ static void power(struct A8* a) {
 	memset(a->ram, 0, sizeof(a->ram));
 	memset(&a->antic, 0, sizeof(a->antic));
 	memset(&a->gtia, 0, sizeof(a->gtia));
+	a->pfKeyed = false;
 	pokeyReset(&a->pokey);
 	a->antic.nmist = 0x1F;
 	a->cycle = 0;
@@ -2480,6 +2493,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	memcpy(a->disk, disks, sizeof(disks));
 	// Older states have padding there
 	a->pokey.irqLater = 0;
+	a->pfKeyed = false;
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);
