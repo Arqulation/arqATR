@@ -58,7 +58,7 @@ static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
 static struct retro_core_option_v2_category optionCategories[] = {
 	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
-	{ "input", "Input", "What is plugged into the 2600's ports, and how the paddles turn." },
+	{ "input", "Input", "What is plugged into the 2600's ports, how the paddles turn, and the Lynx's ComLynx cable." },
 	{ "media", "Media and Saves", "The cartridge in the slot, and the 7800's High Score Cart." },
 	{ NULL, NULL, NULL },
 };
@@ -83,6 +83,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
+	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies on Restart.",
+		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
 	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
 		NULL, "media", { { "builtin", "Built-in" }, { "atari", "Atari's" }, { "off", "Off" }, { NULL, NULL } }, "builtin" },
 	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies on Restart.",
@@ -474,6 +476,8 @@ static void describeInput(void) {
 	};
 	static const struct retro_input_descriptor lynx[] = {
 		PAD(0), D(0, A, "A"), D(0, B, "B"), D(0, L, "Option 1"), D(0, R, "Option 2"), D(0, START, "Pause"),
+		PAD(1), D(1, A, "A (second Lynx)"), D(1, B, "B (second Lynx)"), D(1, L, "Option 1 (second Lynx)"),
+		D(1, R, "Option 2 (second Lynx)"), D(1, START, "Pause (second Lynx)"),
 		{ 0, 0, 0, 0, NULL },
 	};
 	static const struct retro_input_descriptor a8[] = {
@@ -833,10 +837,13 @@ static void read800(struct AtrInput* in) {
 	in->key = code;
 }
 
+// Port 1 is a second Lynx's, when two are linked
 static void readLynx(struct AtrInput* in) {
-	in->port[0].buttons = stick(0, UP, DOWN, LEFT, RIGHT) | (button(0, RETRO_DEVICE_ID_JOYPAD_A) ? FIRE : 0)
-		| (button(0, RETRO_DEVICE_ID_JOYPAD_B) ? FIRE_B : 0) | (button(0, RETRO_DEVICE_ID_JOYPAD_L) ? LYNX_OPTION_1 : 0)
-		| (button(0, RETRO_DEVICE_ID_JOYPAD_R) ? LYNX_OPTION_2 : 0) | (button(0, RETRO_DEVICE_ID_JOYPAD_START) ? LYNX_PAUSE : 0);
+	for (int p = 0; p < 2; p++) {
+		in->port[p].buttons = stick(p, UP, DOWN, LEFT, RIGHT) | (button(p, RETRO_DEVICE_ID_JOYPAD_A) ? FIRE : 0)
+			| (button(p, RETRO_DEVICE_ID_JOYPAD_B) ? FIRE_B : 0) | (button(p, RETRO_DEVICE_ID_JOYPAD_L) ? LYNX_OPTION_1 : 0)
+			| (button(p, RETRO_DEVICE_ID_JOYPAD_R) ? LYNX_OPTION_2 : 0) | (button(p, RETRO_DEVICE_ID_JOYPAD_START) ? LYNX_PAUSE : 0);
+	}
 }
 
 void retro_run(void) {
