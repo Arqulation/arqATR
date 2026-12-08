@@ -101,7 +101,6 @@ struct Lynx {
 	bool audinBanking;
 	// 0 none, 1 left, 2 right, 3 180
 	uint8_t rotation;
-	uint32_t rotated[WIDTH * HEIGHT];
 	bool strobe, addressData;
 	// The cartridge's serial EEPROM (a 93Cx6): chip select and clock are two of the byte counter's
 	// bits, data in and out share the AUDIN pin
@@ -111,7 +110,6 @@ struct Lynx {
 	uint16_t eepromAddress, eepromOut;
 	bool eepromClock, eepromDo, eepromWritable, eepromWide;
 	struct AtrInput input;
-	uint32_t pixels[WIDTH * HEIGHT];
 	uint32_t palette[16];
 	struct Blip blip;
 	bool noBoot;
@@ -124,7 +122,13 @@ struct Lynx {
 	uint32_t* shown;
 	uint32_t* pair;
 	uint64_t stopAt;
+	// The picture, which each frame with the display on draws again, and it turned
+	uint32_t pixels[WIDTH * HEIGHT];
+	uint32_t rotated[WIDTH * HEIGHT];
 };
+
+// A save state: all but the recompiler and the pictures
+enum { STATE_SIZE = offsetof(struct Lynx, jit) };
 
 // A frame with the display's timers stopped lasts a 60th of a second
 enum { FRAME_LIMIT = 16000000 / 50 };
@@ -1785,24 +1789,19 @@ static double fps(void* console) {
 	return l->frameTicks ? 16000000.0 / l->frameTicks : 60.0;
 }
 
-// With two Lynxes, the second and its last picture follow the first
+// With two Lynxes, the second follows the first, with its picture: its frames end halfway through the
+// first one's
 static size_t stateSize(void* console) {
 	struct Lynx* l = console;
-	return l->peer ? 2 * sizeof(struct Lynx) + WIDTH * HEIGHT * sizeof(uint32_t) : sizeof(struct Lynx);
-}
-
-static void saveOne(const struct Lynx* l, uint8_t* data) {
-	memcpy(data, l, sizeof(struct Lynx));
-	// The same state whatever the mode, wherever the memory
-	memset(data + offsetof(struct Lynx, jit), 0, sizeof(struct Lynx) - offsetof(struct Lynx, jit));
+	return l->peer ? 2 * STATE_SIZE + sizeof(l->pixels) : STATE_SIZE;
 }
 
 static bool stateSave(void* console, uint8_t* data) {
 	struct Lynx* l = console;
-	saveOne(l, data);
+	memcpy(data, l, STATE_SIZE);
 	if (l->peer) {
-		saveOne(l->peer, data + sizeof(struct Lynx));
-		memcpy(data + 2 * sizeof(struct Lynx), l->peer->shown, WIDTH * HEIGHT * sizeof(uint32_t));
+		memcpy(data + STATE_SIZE, l->peer, STATE_SIZE);
+		memcpy(data + 2 * STATE_SIZE, l->peer->pixels, sizeof(l->pixels));
 	}
 	return true;
 }
@@ -1813,7 +1812,7 @@ static void loadOne(struct Lynx* l, const uint8_t* data) {
 	if (jit) {
 		jitReloading(jit, l->ram, data + offsetof(struct Lynx, ram), sizeof(l->ram));
 	}
-	memcpy(l, data, offsetof(struct Lynx, jit));
+	memcpy(l, data, STATE_SIZE);
 	l->cart = cart;
 	if (jit) {
 		jitMemory(jit, ramTop(l), l->pageMode);
@@ -1827,8 +1826,8 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	}
 	loadOne(l, data);
 	if (l->peer) {
-		loadOne(l->peer, data + sizeof(struct Lynx));
-		memcpy(l->peer->shown, data + 2 * sizeof(struct Lynx), WIDTH * HEIGHT * sizeof(uint32_t));
+		loadOne(l->peer, data + STATE_SIZE);
+		memcpy(l->peer->pixels, data + 2 * STATE_SIZE, sizeof(l->pixels));
 	}
 	return true;
 }
