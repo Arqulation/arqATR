@@ -1119,6 +1119,8 @@ static void strayRefetch(struct A8* a) {
 	n->scan = (at & 0xF000) | ((at + off) & 0xFFF);
 }
 
+static void freeCycles(struct A8* a);
+
 static void dmaMap(struct A8* a, bool firstLine) {
 	struct Antic* n = &a->antic;
 	uint8_t* map = a->dma;
@@ -1166,12 +1168,15 @@ static void dmaMap(struct A8* a, bool firstLine) {
 			memcpy(a->dma, kept->dma, sizeof(a->dma));
 			memcpy(a->pfName, kept->name, sizeof(a->pfName));
 			memcpy(a->pfChar, kept->chr, sizeof(a->pfChar));
-			lateFetches(a);
-			a->freeStale = true;
+			memcpy(a->freeCycle, kept->freeCycle, sizeof(a->freeCycle));
+			memcpy(a->freeUpTo, kept->freeUpTo, sizeof(a->freeUpTo));
+			a->lateFetch = kept->lateFetch;
+			a->freeStale = false;
 		} else {
 			memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
 			pfFill(a, 0);
 			dmaCompose(a);
+			freeCycles(a);
 			kept = &a->dmaLines[a->dmaLineNext];
 			a->dmaLineNext = (uint8_t) ((a->dmaLineNext + 1) % DMA_LINES);
 			if (a->dmaLineCount < DMA_LINES) {
@@ -1181,6 +1186,9 @@ static void dmaMap(struct A8* a, bool firstLine) {
 			memcpy(kept->dma, a->dma, sizeof(a->dma));
 			memcpy(kept->name, a->pfName, sizeof(a->pfName));
 			memcpy(kept->chr, a->pfChar, sizeof(a->pfChar));
+			memcpy(kept->freeCycle, a->freeCycle, sizeof(a->freeCycle));
+			memcpy(kept->freeUpTo, a->freeUpTo, sizeof(a->freeUpTo));
+			kept->lateFetch = a->lateFetch;
 		}
 		memcpy(a->dmaKey, key, sizeof(key));
 		memcpy(a->dmaKeptMap, a->dma, sizeof(a->dma));

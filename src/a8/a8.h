@@ -267,7 +267,7 @@ struct A8 {
 	bool pfKeyed, pfBlank;
 	// The DMA maps of the last few kinds of line
 	struct DmaLine {
-		uint8_t key[12], dma[116], name[116], chr[116];
+		uint8_t key[12], dma[116], name[116], chr[116], freeCycle[116], freeUpTo[116], lateFetch;
 	} dmaLines[A8_DMA_LINES];
 	uint8_t dmaLineCount, dmaLineNext;
 	// Lines of the picture drawn whole with no player or missile on them, with the registers and
