@@ -404,7 +404,7 @@ Open replacement: Holani embeds a 512-byte "Free Lynx Boot Rom", credited to Bj√
 - **LNX2**: Gearlynx parses a second header variant with per-bank descriptor bytes (bank type in the top two bits) and treats such files as authoritative over its game database [V]. I found no written specification; Gearlynx's `media.cpp` is the reference.
 - **`.lyx`**: headerless raw cart image; page size inferred from file size; rotation, EEPROM and AUDIN must come from a database (Gearlynx ships one in `game_db.h` [V]).
 - **`.o`** (BS93): homebrew executable with a 10-byte header: `$80 $08`, load address, length, then `"BS93"` [M; Gearlynx validates the magic, the "BS93" string and the size field [V]]. Load into RAM and jump; no cart.
-- No-Intro Lynx dumps are headerless and need converting or database lookup for Handy-derived cores [S].
+- Headerless Lynx dumps need converting or a database lookup for Handy-derived cores [S].
 
 ---
 
