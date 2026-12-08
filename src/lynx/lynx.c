@@ -1359,11 +1359,10 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				t->done = false;
 			}
 			t->control = value & ~0x40;
-			t->last = l->ticks;
+			t->last = l->ticks & ~(((uint64_t) 16 << (t->control & 7)) - 1);
 			break;
 		case 2:
 			t->count = value;
-			t->last = l->ticks;
 			break;
 		default:
 			t->done = value & 8;
