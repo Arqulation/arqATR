@@ -47,7 +47,9 @@ struct Antic {
 	bool rowDli, vscrolling, waitVblank;
 	// The row ends where VSCROL says (the one after a scrolling region)
 	bool rowStopVscroll;
-	uint8_t row[48];
+	// Its bytes: a ring of 63 when the playfield's DMA runs on past its stop, the last 15 of
+	// which read as $FF
+	uint8_t row[64];
 	uint8_t rowBytes;
 	int line;
 	// The instruction when the vertical blank began: it is taken up again at the frame's first line
@@ -191,6 +193,17 @@ struct A8 {
 	int pfStart, pfEnd;
 	bool pfLatchStart, pfLatchEnd, pfActive, pfFirst;
 	uint16_t pfRowAddr;
+	// The DMA clock's stray bits, left when a line's DMA missed its stop: they fetch on through
+	// the next lines (Altirra's abnormal DMA), in the text modes' timing; those a slower mode
+	// takes up from the last line's end; whether this line runs on the clock, and its decode
+	// pattern (nonzero when stray bits shape what it shows); the address the line's fetches
+	// start from, the ring slot each name fetch fills, and what each character fetch past cycle
+	// 105 took from the bus
+	uint8_t pfClock, pfClockEnding;
+	bool pfStray;
+	uint8_t pfDecode;
+	uint16_t pfLineAddr;
+	uint8_t pfSlot[116], pfStrayBus[116];
 	// Machine cycles from power on to the start of this frame (a8Now gives the cycle now)
 	uint64_t frameStart;
 	// The computers hold Option through start-up so the XL's BASIC stays off

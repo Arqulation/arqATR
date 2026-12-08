@@ -304,25 +304,112 @@ static const uint8_t modeHeight[16] = { 1, 1, 8, 10, 8, 16, 8, 16, 8, 4, 4, 2, 1
 static const uint8_t modeBytes[16] = { 0, 0, 40, 40, 40, 40, 20, 20, 10, 10, 20, 20, 20, 40, 40, 40 };
 
 // Starts the next row of the display list; gives the cycles its fetches take
+// How often each mode fetches as the DMA clock turns: never, or every 8, 4 or 2 cycles
+static const uint8_t fetchRate[16] = { 0, 0, 3, 3, 3, 3, 2, 2, 1, 1, 2, 2, 2, 3, 3, 3 };
+
+// The DMA clock's bit for a cycle at a fetch rate (Altirra's kClockPattern)
+static inline uint8_t clockBit(int rate, int phase) {
+	return (uint8_t) (rate == 1 ? 1 << (phase & 7) : rate == 2 ? 0x11 << (phase & 3) : rate == 3 ? 0x55 << (phase & 1) : 0);
+}
+
+static inline uint8_t rotl8(uint8_t v, int n) {
+	n &= 7;
+	return n ? (uint8_t) (v << n | v >> (8 - n)) : v;
+}
+
+// A new instruction sizes the clock to its mode: a blank line stops it, the slowest rate takes up
+// bits latent from the last line's end, and the faster ones repeat what is left of it
+static void clockNewMode(struct A8* a, uint8_t mode) {
+	switch (fetchRate[mode]) {
+	case 0:
+		a->pfClock = 0;
+		break;
+	case 1:
+		a->pfClock |= a->pfClockEnding;
+		break;
+	case 2:
+		a->pfClock = (uint8_t) ((a->pfClock & 15) * 0x11);
+		break;
+	default:
+		a->pfClock = (uint8_t) ((a->pfClock & 3) * 0x55);
+		break;
+	}
+}
+
+// At a line's end the clock gains the bit its fetches started on and loses the one they stopped
+// on (not when DMA was turned off before the stop), then turns by two, a line being 114 cycles.
+// The vertical blank stops it.
+static void clockLineEnd(struct A8* a) {
+	struct Antic* n = &a->antic;
+	if (n->line >= 248) {
+		a->pfClock = 0;
+		return;
+	}
+	uint8_t mode = n->instruction & 15;
+	a->pfClockEnding = 0;
+	if (mode < 2) {
+		return;
+	}
+	int rate = fetchRate[mode];
+	int start = a->pfStart - (mode >= 8 ? 2 : 0), end = a->pfEnd - (mode >= 8 ? 2 : 0);
+	if (a->pfEnd > a->pfStart) {
+		// A fetch late enough that a slower mode on the next line takes its bit up
+		int danger = end - (16 >> rate) - 109;
+		if (danger >= 0) {
+			a->pfClockEnding = (uint8_t) (clockBit(rate, 7) >> (4 - danger) & 0x38);
+		}
+	}
+	if (a->pfStart < 114) {
+		a->pfClock |= clockBit(rate, start);
+	}
+	if (a->pfLatchEnd || (n->dmactl & 3)) {
+		a->pfClock &= (uint8_t) ~clockBit(rate, end);
+	}
+	a->pfClock = rotl8(a->pfClock, 6);
+}
+
+// The row's bytes, fetched on its first line at the width DMACTL sets (or the next wider when the
+// row scrolls sideways)
+static int rowFetch(struct A8* a) {
+	struct Antic* n = &a->antic;
+	int width = n->dmactl & 3;
+	if (width && (n->instruction & 0x10) && width < 3) {
+		width++;
+	}
+	static const uint8_t scale[4] = { 0, 4, 5, 6 };
+	n->rowBytes = modeBytes[n->instruction & 15] * scale[width] / 5;
+	a->pfRowAddr = n->scan;
+	for (int i = 0; i < n->rowBytes; i++) {
+		n->row[i] = anticRead(a, (n->scan & 0xF000) | ((n->scan + i) & 0xFFF));
+	}
+	n->scan = (n->scan & 0xF000) | ((n->scan + n->rowBytes) & 0xFFF);
+	return n->rowBytes;
+}
+
 static int nextRow(struct A8* a) {
 	struct Antic* n = &a->antic;
 	int cost = 0;
 	if (n->waitVblank || !(n->dmactl & 0x20)) {
 		// No fetch: the last instruction goes on, its rows and DLI and all (a JVB's as single
-		// blank lines), with nothing fetched for its playfield
+		// blank lines), its playfield fetched again from where the last row stopped
 		uint8_t ir = n->instruction, mode = ir & 15;
 		n->rowLine = 0;
 		n->rowLast = mode == 0 ? ir >> 4 & 7 : mode == 1 ? 0 : modeHeight[mode] - 1;
 		n->rowDli = ir & 0x80;
 		n->rowBytes = 0;
 		n->rowStopVscroll = false;
-		return 0;
+		if (n->waitVblank) {
+			return 0;
+		}
+		clockNewMode(a, mode);
+		return mode >= 2 ? rowFetch(a) : 0;
 	}
 	uint8_t ir = anticRead(a, n->dlist);
 	n->dlist = (n->dlist & 0xFC00) | ((n->dlist + 1) & 0x3FF);
 	cost++;
 	a->dma[1] = 1;
 	uint8_t mode = ir & 15;
+	clockNewMode(a, mode);
 	n->instruction = ir;
 	n->rowDli = ir & 0x80;
 	n->rowLine = 0;
@@ -365,20 +452,7 @@ static int nextRow(struct A8* a) {
 	}
 	n->vscrolling = scrolls;
 	if (mode >= 2) {
-		// The row's bytes are fetched on its first line, at the width DMACTL sets (or the next
-		// wider when the row scrolls sideways)
-		int width = n->dmactl & 3;
-		if (width && (ir & 0x10) && width < 3) {
-			width++;
-		}
-		static const uint8_t scale[4] = { 0, 4, 5, 6 };
-		n->rowBytes = modeBytes[mode] * scale[width] / 5;
-		a->pfRowAddr = n->scan;
-		for (int i = 0; i < n->rowBytes; i++) {
-			n->row[i] = anticRead(a, (n->scan & 0xF000) | ((n->scan + i) & 0xFFF));
-		}
-		n->scan = (n->scan & 0xF000) | ((n->scan + n->rowBytes) & 0xFFF);
-		cost += n->rowBytes;
+		cost += rowFetch(a);
 	}
 	return cost;
 }
@@ -447,6 +521,161 @@ static inline void copyClocks(uint8_t* to, const uint8_t* from, int count) {
 	}
 }
 
+// What a line shaped by stray clock bits shows (Altirra's abnormal decode): a shifter takes a
+// byte where the decode pattern says and shifts on every cycle, and the ring's read position moves
+// where the pattern says two cycles on; before the start, the stray bits drive both. Bytes read
+// from slots 48-62 are $FF.
+static void strayDecode(struct A8* a, struct Playfield* pf) {
+	struct Antic* n = &a->antic;
+	uint8_t mode = n->instruction & 15;
+	int width = n->dmactl & 3;
+	int rate = fetchRate[mode];
+	int start = a->pfStart, end = a->pfEnd;
+	static const uint8_t starts[4] = { 0, 64, 48, 32 }, ends[4] = { 0, 192, 208, 224 };
+	int from = starts[width], to = ends[width];
+	int delay = (n->instruction & 0x10) ? n->hscrol & 1 : 0;
+	int lead = mode >= 8 ? 4 : 6;
+	uint8_t clock = a->pfClock, decode = a->pfDecode;
+	uint8_t decode2 = decode & (uint8_t) ~clockBit(rate, 0);
+	bool slow = mode == 6 || mode == 7 || (mode >= 10 && mode <= 12);
+	uint8_t shifter = 0;
+	int offset = 0;
+	if ((end < 106 ? end : 106) <= start) {
+		return;
+	}
+	// The glyphs, from the character fetches in turn (those before cycle 10 are cleared then)
+	uint8_t glyphs[116];
+	int glyphCount = 0, glyphNext = 0;
+	if (mode <= 7) {
+		int row = mode == 5 || mode == 7 ? n->rowLine >> 1 : n->rowLine & 7;
+		if (n->chactl & 4) {
+			row ^= 7;
+		}
+		uint16_t base = (uint16_t) (((n->chbase & (mode <= 5 ? 0xFC : 0xFE)) << 8) + row);
+		uint8_t mask = mode <= 5 ? 0x7F : 0x3F;
+		int read = 0;
+		for (int c = 7; c < 114; c++) {
+			if (!a->pfChar[c]) {
+				continue;
+			}
+			uint8_t code = read >= 48 ? 0xFF : n->row[read];
+			read = (read + 1) % 63;
+			glyphs[glyphCount++] = c < 10 ? 0 : c >= 106 ? a->pfStrayBus[c]
+				: anticRead(a, (uint16_t) (base + (code & mask) * 8));
+		}
+	}
+	for (int x = 1; x < start; x++) {
+		int bit = (x + 6) & 7;
+		if (mode == 8 || mode == 9) {
+			if (clock & (0x55 << (bit & 1))) {
+				shifter <<= 2;
+			}
+		} else {
+			shifter <<= slow ? 2 : 4;
+		}
+		if (clock >> bit & 1) {
+			shifter |= offset >= 48 ? 0xFF : n->row[offset];
+		}
+		bool move = x + 2 >= start ? decode >> ((x + 2 - start) & 7) & 1 : clock >> ((bit + 2) & 7) & 1;
+		if (move && x >= 5) {
+			offset = (offset + 1) % 63;
+		}
+	}
+	offset = (offset + 62) % 63;
+	pf->hiresLine = mode == 2 || mode == 3 || mode == 15;
+	uint8_t c = 0xFF, invert = 0, colour = 0;
+	bool high = false;
+	for (int x = start; x < end; x++) {
+		int bit = (x - start) & 7;
+		bool load = decode >> bit & 1;
+		if (mode == 8) {
+			if (decode & (0x55 << (bit & 1))) {
+				shifter <<= 2;
+			}
+		} else if (mode == 9) {
+			shifter <<= 1;
+		} else {
+			shifter <<= slow ? 2 : 4;
+		}
+		if (load && mode <= 7) {
+			if (offset < 48) {
+				c = n->row[offset];
+				invert = (c & 0x80) && (n->chactl & 2) ? 0xFF : 0;
+				high = c & 0x80;
+				colour = c >> 6;
+			}
+			uint8_t d = glyphNext < glyphCount ? glyphs[glyphNext] : 0;
+			glyphNext++;
+			if (mode == 2 || mode == 3) {
+				uint8_t keep = (c & 0x80) && (n->chactl & 1) ? 0 : 0xFF;
+				if (mode == 2 && (n->rowLine & 14) == 8) {
+					keep = 0;
+				} else if (mode == 3) {
+					uint8_t rows = n->rowLine >= 2 ? 0xFF : 0;
+					if ((n->rowLine & 6) == 0 && (c & 0x60) != 0x60) {
+						rows ^= 0xFF;
+					}
+					keep &= rows;
+				}
+				d &= keep;
+			}
+			shifter |= d;
+		} else if (load) {
+			shifter |= offset >= 48 ? 0xFF : n->row[offset];
+		}
+		if ((x + 2 >= end ? decode2 : decode) >> ((bit + 2) & 7) & 1) {
+			offset = (offset + 1) % 63;
+		}
+		// Two colour clocks a cycle: a register for each, and for the high resolution modes
+		// their half-clock pixels
+		uint8_t regs[2], fine[2] = { 0, 0 };
+		uint8_t out = mode == 2 || mode == 3 ? (uint8_t) (shifter ^ invert) : shifter;
+		for (int k = 0; k < 2; k++) {
+			uint8_t two = out >> (6 - 2 * k) & 3, one = shifter >> (7 - k) & 1;
+			switch (mode) {
+			case 2:
+			case 3:
+			case 15:
+				regs[k] = COLPF2;
+				fine[k] = two;
+				break;
+			case 4:
+			case 5:
+				regs[k] = two == 3 && high ? COLPF3 : two ? COLPF0 + two - 1 : COLBK;
+				break;
+			case 6:
+			case 7:
+				regs[k] = one ? COLPF0 + colour : COLBK;
+				break;
+			case 8:
+			case 10:
+				regs[k] = shifter >> 6 ? COLPF0 + (shifter >> 6) - 1 : COLBK;
+				break;
+			case 9:
+				regs[k] = shifter >> 7 ? COLPF0 : COLBK;
+				break;
+			case 11:
+			case 12:
+				regs[k] = one ? COLPF0 : COLBK;
+				break;
+			default:
+				regs[k] = two ? COLPF0 + two - 1 : COLBK;
+				break;
+			}
+		}
+		for (int k = 0; k < 2; k++) {
+			int at = 2 * (x + lead) + delay + k;
+			if (at >= from && at < to && at < 228) {
+				pf->reg[at] = regs[k];
+				if (pf->hiresLine) {
+					pf->hires[at] = fine[k];
+					pf->value[at] = out >> 4;
+				}
+			}
+		}
+	}
+}
+
 static void playfield(struct A8* a, struct Playfield* pf) {
 	struct Antic* n = &a->antic;
 	uint8_t mode = n->instruction & 15;
@@ -456,6 +685,17 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 	static const uint8_t scale[4] = { 0, 4, 5, 6 };
 	int shown = modeBytes[mode] * scale[(n->instruction & 0x10) && width < 3 ? width + 1 : width] / 5;
 	if (pf == &a->pf && (mode < 2 || !width) && a->pfBlank) {
+		return;
+	}
+	if (a->pfDecode && mode >= 2 && width) {
+		if (pf == &a->pf) {
+			a->pfBlank = a->pfKeyed = false;
+		}
+		memset(pf->reg, COLBK, sizeof(pf->reg));
+		memset(pf->hires, 0, sizeof(pf->hires));
+		memset(pf->value, 0, sizeof(pf->value));
+		pf->hiresLine = false;
+		strayDecode(a, pf);
 		return;
 	}
 	if (pf == &a->pf) {
@@ -703,17 +943,8 @@ static void pfFill(struct A8* a, int from) {
 	}
 }
 
-// The cycles ANTIC takes on this line, after Altirra's map: the missiles at 0, the display list at
-// 1 (and its address at 6 and 7), the players at 2-5, the playfield's fetches, and nine refresh
-// cycles every 4 from 25, each on the next free cycle
-static void dmaCompose(struct A8* a) {
-	uint8_t* map = a->dma;
-	for (int c = 0; c < 116; c++) {
-		map[c] = c < 8 ? a->dmaFixed[c] : 0;
-		if (c < 106) {
-			map[c] |= a->pfName[c] | a->pfChar[c];
-		}
-	}
+// Nine refresh cycles every 4 from 25, each on the next free cycle
+static void refreshCycles(uint8_t* map) {
 	int r = 24;
 	for (int x = 25; x < 61; x += 4) {
 		if (r >= x) {
@@ -726,6 +957,21 @@ static void dmaCompose(struct A8* a) {
 			}
 		}
 	}
+}
+
+// The cycles ANTIC takes on this line, after Altirra's map: the missiles at 0, the display list at
+// 1 (and its address at 6 and 7), the players at 2-5, the playfield's fetches (none with the
+// playfield off, which leaves them virtual), and the refresh
+static void dmaCompose(struct A8* a) {
+	uint8_t* map = a->dma;
+	bool on = a->antic.dmactl & 3;
+	for (int c = 0; c < 116; c++) {
+		map[c] = c < 8 ? a->dmaFixed[c] : 0;
+		if (c < 106 && on) {
+			map[c] |= a->pfName[c] | a->pfChar[c];
+		}
+	}
+	refreshCycles(map);
 	a->freeStale = true;
 }
 
@@ -751,6 +997,96 @@ static void pfRefetch(struct A8* a) {
 	n->scan = (at & 0xF000) | ((at + count) & 0xFFF);
 }
 
+static void strayMark(uint8_t* mark, int from, int to, uint8_t clock) {
+	for (int c = from > 0 ? from : 0; c < to && c < 114; c++) {
+		if (clock >> (c & 7) & 1) {
+			mark[c] = 1;
+		}
+	}
+}
+
+// A line on the DMA clock (Altirra's UpdateDMAPattern): stray bits fetch before the start, the
+// start adds its bit, the stop takes its own away, and what is left fetches on to the line's end.
+// A fetch at cycle 0, past 105 or with the playfield off takes no cycle; in cycles 1-6 one takes
+// the cycle but fills no byte.
+static void strayMap(struct A8* a) {
+	struct Antic* n = &a->antic;
+	uint8_t mode = n->instruction & 15;
+	int rate = fetchRate[mode];
+	int start = a->pfStart, end = a->pfEnd;
+	memset(a->pfName, 0, sizeof(a->pfName));
+	memset(a->pfChar, 0, sizeof(a->pfChar));
+	a->pfDecode = 0;
+	if (mode >= 2 && a->pfClock) {
+		uint8_t clock = (mode >= 8 ? rotl8(a->pfClock, 2) : a->pfClock) | clockBit(rate, start);
+		a->pfDecode = rotl8(clock, 8 - (start & 7));
+	}
+	if (mode >= 2 && a->pfActive && start < end) {
+		uint8_t names[116] = { 0 };
+		uint8_t clock = mode >= 8 ? rotl8(a->pfClock, 2) : a->pfClock;
+		strayMark(names, 0, start, clock);
+		clock |= clockBit(rate, start);
+		strayMark(names, start, end, clock);
+		clock &= (uint8_t) ~clockBit(rate, end);
+		strayMark(names, end, 114, clock);
+		// Names on a row's first line; its last line takes them up again at cycle 112
+		int from = a->pfFirst ? 0 : n->rowLine == n->rowLast ? 112 : 114;
+		memcpy(a->pfName + from, names + from, (size_t) (114 - from));
+		if (mode <= 7) {
+			clock = rotl8(a->pfClock, 3);
+			strayMark(a->pfChar, 0, start + 3, clock);
+			clock |= clockBit(rate, start + 3);
+			strayMark(a->pfChar, start + 3, end + 3, clock);
+			clock &= (uint8_t) ~clockBit(rate, end + 3);
+			strayMark(a->pfChar, end + 3, 114, clock);
+		}
+	}
+	uint8_t* map = a->dma;
+	bool on = n->dmactl & 3;
+	for (int c = 0; c < 116; c++) {
+		map[c] = c < 8 ? a->dmaFixed[c] : 0;
+		if (on && c >= 1 && c < 106 && (a->pfName[c] | a->pfChar[c])) {
+			map[c] = 1;
+		}
+	}
+	refreshCycles(map);
+	a->freeStale = true;
+	a->dmaKept = false;
+}
+
+// The line's bytes into the ring, in its fetches' order: the write position starts again at
+// cycle 7 (and at 48 when the last line of a row takes up its names at 112); a fetch taking no
+// cycle gets what is on the bus as it comes
+static void strayRefetch(struct A8* a) {
+	struct Antic* n = &a->antic;
+	uint16_t at = a->pfLineAddr;
+	int w = 0, off = 0;
+	bool on = n->dmactl & 3;
+	for (int c = 0; c < 114; c++) {
+		if (c == 7) {
+			w = 0;
+		}
+		if (c == 112 && !a->pfFirst) {
+			w = 48;
+		}
+		a->pfSlot[c] = 0xFF;
+		if (!a->pfName[c]) {
+			continue;
+		}
+		if (c >= 7 && c < 106 && on) {
+			n->row[w] = anticRead(a, (at & 0xF000) | ((at + off) & 0xFFF));
+		} else if (c == 0 || c >= 106 || !on) {
+			a->pfSlot[c] = (uint8_t) w;
+		} else if (!a->dmaFixed[c]) {
+			off++;
+			continue;
+		}
+		w = (w + 1) % 63;
+		off++;
+	}
+	n->scan = (at & 0xF000) | ((at + off) & 0xFFF);
+}
+
 static void dmaMap(struct A8* a, bool firstLine) {
 	struct Antic* n = &a->antic;
 	uint8_t* map = a->dma;
@@ -765,6 +1101,15 @@ static void dmaMap(struct A8* a, bool firstLine) {
 	a->pfLatchStart = a->pfLatchEnd = false;
 	a->pfActive = true;
 	pfEdges(a, n->dmactl, &a->pfStart, &a->pfEnd);
+	a->pfLineAddr = firstLine ? a->pfRowAddr : n->scan;
+	a->pfDecode = 0;
+	a->pfStray = a->pfClock != 0;
+	if (a->pfStray) {
+		memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
+		strayMap(a);
+		strayRefetch(a);
+		return;
+	}
 	// Most lines take the same cycles as the one before: its map is kept, unless DMACTL or HSCROL
 	// redrew it partway along
 	uint8_t key[12];
@@ -819,7 +1164,7 @@ static void pfDmactl(struct A8* a) {
 	struct Antic* n = &a->antic;
 	uint8_t mode = n->instruction & 15;
 	int w = a->cycle;
-	if (n->line < FIRST_LINE || n->line >= 248 || mode < 2 || w >= 106) {
+	if (n->line < FIRST_LINE || n->line >= 248 || mode < 2) {
 		return;
 	}
 	int off = mode < 8 ? 1 : 3;
@@ -828,6 +1173,9 @@ static void pfDmactl(struct A8* a) {
 	}
 	if (a->pfEnd - off <= w) {
 		a->pfLatchEnd = true;
+	}
+	if (w >= 106) {
+		return;
 	}
 	int start, end;
 	pfEdges(a, n->dmactl, &start, &end);
@@ -839,6 +1187,17 @@ static void pfDmactl(struct A8* a) {
 	}
 	int late = a->pfStart - (mode < 8 ? 2 : 4);
 	a->pfActive = a->pfLatchStart || w <= (late > 10 ? late : 10);
+	// A stop moved off the phase of the start is missed: the clock keeps the start's bit
+	if (!a->pfStray && a->pfActive && a->pfStart < a->pfEnd) {
+		int rate = fetchRate[mode];
+		a->pfStray = (clockBit(rate, a->pfStart) & ~clockBit(rate, a->pfEnd)) != 0;
+	}
+	if (a->pfStray) {
+		strayMap(a);
+		strayRefetch(a);
+		a->pfReady = false;
+		return;
+	}
 	pfFill(a, w + 1);
 	dmaCompose(a);
 	a->dmaKept = false;
@@ -847,6 +1206,7 @@ static void pfDmactl(struct A8* a) {
 
 static void lineStart(struct A8* a) {
 	struct Antic* n = &a->antic;
+	clockLineEnd(a);
 	memset(a->dma, 0, sizeof(a->dma));
 	a->pfReady = false;
 	a->drawnClock = LEFT_CLOCK;
@@ -963,7 +1323,12 @@ static void virtualFetch(struct A8* a, int c) {
 	struct Antic* n = &a->antic;
 	uint8_t mode = n->instruction & 15;
 	int step = mode == 8 || mode == 9 ? 8 : mode == 6 || mode == 7 || (mode >= 10 && mode <= 12) ? 4 : 2;
-	if (a->pfName[c]) {
+	if (a->pfStray) {
+		if (a->pfSlot[c] != 0xFF) {
+			n->row[a->pfSlot[c]] = a->bus;
+		}
+		a->pfStrayBus[c] = a->bus;
+	} else if (a->pfName[c]) {
 		int k = (c - a->pfStart) / step;
 		if (k >= 0 && k < 48) {
 			n->row[k] = a->bus;
