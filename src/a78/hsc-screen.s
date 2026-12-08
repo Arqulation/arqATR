@@ -287,8 +287,11 @@ screenBuild:
 	sta WIDE
 	lda #>OWNER
 	sta WIDE+1
-	lda #9
-	sta COUNT
+	lda OWNER+32
+	cmp #33
+	bcc @owner
+	lda #32
+@owner:	sta COUNT
 	ldx #0
 	ldy #DL_OWNER
 	jsr textLine
@@ -542,13 +545,15 @@ rowsText:
 	jmp @row
 @done:	rts
 
-; The player picks three letters for PLACE's row: up and down to change one, fire to keep it, left to
-; go back; the end mark leaves the rest blank
+; The player picks three letters for PLACE's row, starting from the ones it held: up and down to change
+; one, fire to keep it, left to go back; the end mark leaves the rest blank
 initials:
-	lda #BLANK
-	sta BCD
-	sta BCD+1
-	sta BCD+2
+	lda PLACE
+	asl a
+	asl a
+	adc PLACE
+	tay
+	jsr unpack
 	lda #0
 	sta CURSOR
 	sta BLINK
@@ -691,6 +696,13 @@ zones:
 ; In place of the game's lines when it has none: its name, 65 lines in all
 NAMED = * - zones
 	.byte $09, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $06, DL_NAME, $0F, L_EMPTY
+	.byte $FF
+; The owner's name being asked for
+OWNED = * - zones
+	.byte $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY
+	.byte $06, DL_DIFF, $0A, L_EMPTY, $06, DL_MSG, $0A, L_EMPTY, $06, DL_OWNER
+	.byte $0F, L_EMPTY, $0D, L_EMPTY, $06, DL_ROW
+	.byte $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY, $0F, L_EMPTY
 	.byte $FF
 
 palette:

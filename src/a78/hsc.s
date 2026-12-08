@@ -30,7 +30,7 @@ SWCHB = $282
 ; --- The cart's RAM
 SAVED = $1000           ; the game's two zero page bytes while a call has them
 SIGNATURE = $1002       ; 68 83 AA 55 9C once formatted
-OWNER = $1008           ; nine characters
+OWNER = $1008           ; up to 32 characters, how many at OWNER + 32
 IDHI = $1029            ; the directory: 69 slots of game ID, level and age
 IDLO = $106E
 LEVEL = $10B3           ; $7F: a free slot
@@ -67,6 +67,7 @@ FONT = $3900            ; seven rows, the top one on page $3F
 BLANK = 26              ; an initial not picked
 SPACE = 29
 END = 31                ; picked to leave the rest of the initials blank
+BACK = 32               ; picked to step back a character of the owner's name
 DIGIT = 33
 
 ; --- Zero page: $94-$95 on every call; $80-$9F (kept) while a screen is up
@@ -176,11 +177,14 @@ enter:
 	.include "hsc-status.s"
 	.include "hsc-table.s"
 	.include "hsc-screen.s"
+	.include "hsc-owner.s"
 
 	.include "hsc-font.s"
 
 	.org $3FEB
 	jmp restore
+; Where the core puts a JMP for a blank cart to ask for the owner's name
+	.word ASK
 	.org $3FF7
 	jmp status
 	jmp show

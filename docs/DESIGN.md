@@ -98,17 +98,18 @@ table, `$3FFD` enter a score, `$3FEB` put the cart's display registers back from
 some homebrews read and write the RAM themselves, so arqATR's own ROM (`src/a78/hsc.s`) keeps the
 same RAM layout and gives the same answers. It was written from the outside: Atari's ROM was run in
 a test cartridge as a black box (what each call returns, the RAM it changes, how long it takes),
-next to the game-side code that calls it. Its code was not read. The screen and the initials entry
-are arqATR's own, but the screen's top follows Atari's: the game's display list list copied until
-65 lines are in (or, with none, the game's name), and a display list interrupt on the cart's first
-line if the game's first has one, so the game's own handler can call `$3FEB`.
+next to the game-side code that calls it. Its code was not read. The screen, the initials entry and
+the owner's name entry are arqATR's own, but the screen's top follows Atari's: the game's display
+list list copied until 65 lines are in (or, with none, the game's name), and a display list
+interrupt on the cart's first line if the game's first has one, so the game's own handler can call
+`$3FEB`.
 
-The RAM: `$1002-$1006` hold the signature `68 83 AA 55 9C` and `$1008` the owner's name (nine
-characters). A directory of 69 slots fills from the top down, in four arrays: game ID high
-(`$1029`) and low (`$106E`), level (`$10B3`, `$7F` for a free slot) and age (`$10F8`, 1 for the slot
-used last; the oldest goes when all are taken). Slot n's five records are at `$113D + 25n`: two
-bytes of initials (three 5-bit letters) and a 3-byte binary score, low byte first. Entering any
-score but 0 copies the table's last record to `$17FA` first.
+The RAM: `$1002-$1006` hold the signature `68 83 AA 55 9C` and `$1008` the owner's name (up to 32
+characters, how many at `$1028`). A directory of 69 slots fills from the top down, in four arrays:
+game ID high (`$1029`) and low (`$106E`), level (`$10B3`, `$7F` for a free slot) and age (`$10F8`, 1
+for the slot used last; the oldest goes when all are taken). Slot n's five records are at `$113D +
+25n`: two bytes of initials (three 5-bit letters) and a 3-byte binary score, low byte first.
+Entering any score but 0 copies the table's last record to `$17FA` first.
 
 ## Checks
 

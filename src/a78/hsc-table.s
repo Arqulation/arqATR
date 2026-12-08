@@ -4,7 +4,8 @@
 ;
 ; The High Score Cart's directory and score tables.
 
-; A blank cart gets the signature, an owner of spaces and an empty directory
+; A blank cart gets the signature, an owner of spaces and an empty directory, then asks for the
+; owner's name when the core makes ASK a JMP
 format:
 	ldx #4
 @check:	lda SIGNATURE,x
@@ -46,7 +47,8 @@ format:
 @free:	sta LEVEL,x
 	dex
 	bpl @free
-	rts
+ASK:	rts
+	.word personalize
 
 signature:
 	.byte $68, $83, $AA, $55, $9C
@@ -310,8 +312,8 @@ fitScore:
 	bpl @up
 @done:	rts
 
-; BIN into the table at its row, the records below moving down. Any score but 0 copies the last
-; record to SPARE first, whether or not it is pushed off.
+; BIN into the table at its row, the records below moving down and the row keeping its initials. Any
+; score but 0 copies the last record to SPARE first, whether or not it is pushed off.
 placeScore:
 	jsr fitScore
 	lda BIN
@@ -349,11 +351,7 @@ placeScore:
 	dey
 	bne @move
 @put:	ldy TMP
-	lda #$DA
-	sta (TAB),y
 	iny
-	lda #$9A
-	sta (TAB),y
 	iny
 	lda BIN
 	sta (TAB),y

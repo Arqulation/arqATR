@@ -61,8 +61,11 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 - **7800 High Score Cart:** games that look for it keep their best scores in the save file. The
   built-in cart is arqATR's own and stores scores the way Atari's does, so a save file works with
   either; the "7800 High Score Cart" option can use Atari's ROM instead (`hiscore.rom` in the system
-  folder) or leave the cart out. A new high score asks for initials: up and down change a letter,
-  fire keeps it, left goes back, and the end mark after `-` leaves the rest blank.
+  folder) or leave the cart out. A new high score asks for initials, starting from those of the
+  score it moves down: up and down change a letter, fire keeps it, left goes back, and the end mark
+  after `-` leaves the rest blank. With "Built-in, with the owner's name", a blank cart first asks
+  for its owner's name, as Atari's does: up and right or down and left change a character, fire
+  keeps it, the arrow steps back and the end mark finishes.
 - **Options:** the region, the 2600 controllers (auto by the game), the 5200 16K chip layout and the
   7800 High Score Cart.
   RetroArch's port device menu can also plug a 2600 joystick, paddles, keypad, driving controller

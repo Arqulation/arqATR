@@ -1321,6 +1321,10 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 		bool atari = game->bios2 && game->bios2Size == sizeof(a->hscRom);
 		a->hsc = true;
 		memcpy(a->hscRom, atari ? game->bios2 : builtIn, sizeof(a->hscRom));
+		// hsc.s keeps at $3FEE where a JMP makes a blank cart ask for the owner's name
+		if (!atari && !strcmp(hsc ? hsc : "", "builtin_owner")) {
+			a->hscRom[(a->hscRom[0xFEE] | a->hscRom[0xFEF] << 8) - 0x3000] = 0x4C;
+		}
 	}
 	if (a->xm && !(a->xmRam = calloc(1, 0x20000))) {
 		free(a->rom);
