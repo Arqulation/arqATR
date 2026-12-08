@@ -12,7 +12,8 @@
 // answers byte by byte at 19200 baud: A to acknowledge, then C (complete) or E (error) and any data
 // frame (ATR_SIO=1 traces it all). Disk images: ATR and XFD hold the sectors; ATX also holds where each sector lies on its
 // track, its controller status and any weak bytes, so a protected disk reads as it did, duplicates
-// and errors included. Times are in machine cycles; the drive's figures follow atari800's.
+// and errors included; an SCP image's flux is read into the same form. Times are in machine cycles;
+// the drive's figures follow atari800's.
 
 enum {
 	BYTE_CYCLES = 940,          // one byte at the bus's 19040 baud: ten bits
@@ -86,6 +87,250 @@ static bool loadAtx(struct A8Disk* d, char* error, size_t errorSize) {
 	return true;
 }
 
+// SCP flux images (SuperCard Pro): each track's flux read as an 810 reads it, FM at 4 microseconds
+// a half-cell, into the ATX form: where each sector's header starts, the controller's status, the
+// data, and where the bytes start that read differently from one turn to the next.
+
+static uint16_t crc16(uint16_t crc, uint8_t byte) {
+	crc ^= (uint16_t) (byte << 8);
+	for (int i = 0; i < 8; i++) {
+		crc = crc & 0x8000 ? (uint16_t) (crc << 1 ^ 0x1021) : (uint16_t) (crc << 1);
+	}
+	return crc;
+}
+
+// A track's flux as half-cells: whether each has a flux change, and when it starts
+struct Cells {
+	uint8_t* bit;
+	uint32_t* time;
+	uint32_t count, capacity;
+};
+
+static bool cellPush(struct Cells* c, uint8_t bit, uint32_t time) {
+	if (c->count == c->capacity) {
+		uint32_t capacity = c->capacity ? c->capacity * 2 : 65536;
+		uint8_t* b = realloc(c->bit, capacity);
+		if (b) {
+			c->bit = b;
+		}
+		uint32_t* t = realloc(c->time, capacity * sizeof(uint32_t));
+		if (t) {
+			c->time = t;
+		}
+		if (!b || !t) {
+			return false;
+		}
+		c->capacity = capacity;
+	}
+	c->bit[c->count] = bit;
+	c->time[c->count++] = time;
+	return true;
+}
+
+// The byte whose data bits follow a half-cell (each clock half-cell, then its data half-cell)
+static uint8_t cellByte(const struct Cells* c, uint32_t at) {
+	uint8_t byte = 0;
+	for (int i = 0; i < 8; i++) {
+		byte = (uint8_t) (byte << 1 | c->bit[at + i * 2 + 1]);
+	}
+	return byte;
+}
+
+// The flux of a track's turns, one after another, as half-cells; the half-cell's length follows the
+// disk's speed
+static bool scpCells(struct Cells* c, const uint8_t* f, uint32_t size, uint32_t track, unsigned turns, double half) {
+	double cell = half;
+	uint32_t now = 0;
+	for (unsigned r = 0; r < turns; r++) {
+		const uint8_t* entry = f + track + 4 + r * 12;
+		uint32_t count = le32(entry + 4), at = track + le32(entry + 8);
+		if (at > size || count > (size - at) / 2) {
+			return false;
+		}
+		uint32_t wait = 0;
+		for (uint32_t i = 0; i < count; i++) {
+			uint32_t v = (uint32_t) (f[at + i * 2] << 8 | f[at + i * 2 + 1]);
+			if (!v) {
+				wait += 65536;
+				continue;
+			}
+			v += wait;
+			wait = 0;
+			int n = (int) (v / cell + 0.5);
+			n = n < 1 ? 1 : n > 64 ? 64 : n;
+			for (int k = 0; k < n; k++) {
+				if (!cellPush(c, k == n - 1, now + (uint32_t) ((uint64_t) v * k / n))) {
+					return false;
+				}
+			}
+			now += v;
+			if (n <= 2) {
+				cell += (v / (double) n - cell) / 32;
+				cell = cell < half * 0.9 ? half * 0.9 : cell > half * 1.1 ? half * 1.1 : cell;
+			}
+		}
+	}
+	return true;
+}
+
+// A sector header and its data as found in the flux
+struct Found {
+	uint32_t time;
+	uint8_t number, status;
+	uint8_t data[128];
+};
+
+// The sectors on a track: headers whose CRC holds and that name this track, each with the data
+// mark the controller finds after it, if any
+static int scpSectors(const struct Cells* c, unsigned trackNumber, struct Found* found, int max) {
+	int count = 0;
+	uint16_t shift = 0;
+	for (uint32_t i = 0; i < c->count && count < max; i++) {
+		shift = (uint16_t) (shift << 1 | c->bit[i]);
+		// The ID mark: $FE with the clock $C7
+		if (shift != 0xF57E || i + 1 + 6 * 16 > c->count) {
+			continue;
+		}
+		uint8_t id[6];
+		uint16_t crc = crc16(0xFFFF, 0xFE);
+		for (int k = 0; k < 6; k++) {
+			id[k] = cellByte(c, i + 1 + k * 16);
+			crc = crc16(crc, id[k]);
+		}
+		if (crc || id[0] != trackNumber) {
+			continue;
+		}
+		struct Found* s = &found[count++];
+		s->time = c->time[i - 15];
+		s->number = id[2];
+		s->status = 0x10;
+		memset(s->data, 0, sizeof(s->data));
+		// The data mark ($F8 to $FB with the clock $C7) within the gap that follows
+		uint32_t from = i + 1 + 6 * 16;
+		uint16_t look = 0;
+		for (uint32_t j = from; j < from + 40 * 16 && j < c->count; j++) {
+			look = (uint16_t) (look << 1 | c->bit[j]);
+			if (look != 0xF56F && look != 0xF56E && look != 0xF56B && look != 0xF56A) {
+				continue;
+			}
+			unsigned length = 128u << (id[3] & 3);
+			if (j + 1 + (length + 2) * 16 > c->count) {
+				break;
+			}
+			uint8_t mark = cellByte(c, j - 15);
+			crc = crc16(0xFFFF, mark);
+			for (unsigned k = 0; k < length + 2; k++) {
+				uint8_t byte = cellByte(c, j + 1 + k * 16);
+				// The 810 keeps its data inverted on the disk
+				if (k < 128) {
+					s->data[k] = (uint8_t) ~byte;
+				}
+				crc = crc16(crc, byte);
+			}
+			// A longer sector overruns the drive's buffer; $F8 is a deleted sector
+			s->status = (uint8_t) ((crc ? 0x08 : 0) | (length > 128 ? 0x04 : 0) | (mark == 0xF8 ? 0x20 : 0));
+			i = j + (length + 2) * 16;
+			break;
+		}
+		// One the flux ends in can't be told from a missing data mark
+		if (s->status == 0x10 && from + (40 + 130) * 16 > c->count) {
+			count--;
+		}
+	}
+	return count;
+}
+
+static bool loadScp(struct A8Disk* d, char* error, size_t errorSize) {
+	const uint8_t* f = d->image;
+	uint32_t size = d->size;
+	unsigned turns = f[5];
+	if (size < 16 + 168 * 4 || !turns || f[9] || f[11]) {
+		snprintf(error, errorSize, "SCP image too short or of a kind not read (16-bit flux at 25 ns only)");
+		return false;
+	}
+	enum { MAX = 64 };
+	struct Found* found = malloc(sizeof(struct Found) * MAX * 40);
+	uint8_t* image = malloc(128 * MAX * 40);
+	if (!found || !image) {
+		free(found);
+		free(image);
+		return false;
+	}
+	uint32_t used = 0;
+	// Side 0's tracks are the even entries
+	for (unsigned number = 0; number < 40; number++) {
+		uint32_t track = le32(f + 16 + number * 8);
+		if (!track || track + 4 + turns * 12 > size || memcmp(f + track, "TRK", 3)) {
+			continue;
+		}
+		// The 810 turns at 288 rpm and writes a half-cell every 4 microseconds: as a share of the
+		// turn, whatever speed the flux was read at
+		uint32_t turn = le32(f + track + 4);
+		struct Cells c = { 0 };
+		if (!turn || !scpCells(&c, f, size, track, turns, turn * (4.0 * 288 / 60e6))) {
+			free(c.bit);
+			free(c.time);
+			continue;
+		}
+		struct Found* all = found + number * MAX;
+		int count = scpSectors(&c, number, all, MAX);
+		free(c.bit);
+		free(c.time);
+		// The middle turn's sectors (the flux runs on into the next, so one across the index is
+		// whole), weak where another turn read them differently
+		unsigned base = turns > 1 ? 1 : 0;
+		uint32_t start[256];
+		uint32_t at = 0;
+		for (unsigned r = 0; r < turns && r < 255; r++) {
+			start[r] = at;
+			at += le32(f + track + 4 + r * 12);
+		}
+		start[turns < 255 ? turns : 255] = at;
+		uint32_t length = start[base + 1] - start[base];
+		struct A8Track* t = &d->track[number];
+		for (int i = 0; i < count && t->count < MAX; i++) {
+			const struct Found* s = &all[i];
+			if (s->time < start[base] || s->time >= start[base + 1]) {
+				continue;
+			}
+			uint32_t angle = s->time - start[base];
+			struct A8Sector* out = &t->sector[t->count];
+			t->number[t->count++] = s->number;
+			out->status = s->status;
+			out->angle = (uint16_t) ((uint64_t) angle * TRACK_UNITS / length);
+			out->offset = used;
+			out->weak = 0xFFFF;
+			memcpy(image + used, s->data, 128);
+			used += 128;
+			for (int k = 0; k < count; k++) {
+				const struct Found* o = &all[k];
+				unsigned r = 0;
+				while (r + 1 < turns && o->time >= start[r + 1]) {
+					r++;
+				}
+				int32_t off = (int32_t) (o->time - start[r]) - (int32_t) angle;
+				if (k == i || o->number != s->number || r == base || off < -(int32_t) (length / 50) || off > (int32_t) (length / 50)
+					|| ((o->status | s->status) & 0x10)) {
+					continue;
+				}
+				for (unsigned b = 0; b < 128 && b < out->weak; b++) {
+					if (o->data[b] != s->data[b]) {
+						out->weak = (uint16_t) b;
+					}
+				}
+			}
+		}
+	}
+	free(found);
+	free(d->image);
+	d->image = image;
+	d->size = used;
+	d->atx = true;
+	d->sectorSize = 128;
+	d->sectors = 720;
+	return true;
+}
+
 // What the player is told when the game's disk refuses a write
 static const char PROTECTED[] = "The game disk is write-protected: save to drive 2, or put the save disk in drive 1 (Disc Control)";
 
@@ -125,6 +370,9 @@ bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error,
 	d->locked = true;
 	if (size >= 16 && !memcmp(data, "AT8X", 4)) {
 		return loadAtx(d, error, errorSize);
+	}
+	if (size >= 16 && !memcmp(data, "SCP", 3)) {
+		return loadScp(d, error, errorSize);
 	}
 	if (size >= 16 && data[0] == 0x96 && data[1] == 0x02) {
 		d->sectorSize = le16(data + 4);

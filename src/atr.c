@@ -43,7 +43,7 @@ const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* n
 		|| (size >= 16 && !memcmp(data, "CART", 4)) || (size >= 8 && !memcmp(data, "FUJI", 4))) {
 		return &a8Core;
 	}
-	if (hasExtension(name, "atr") || hasExtension(name, "atx") || hasExtension(name, "xfd") || hasExtension(name, "car")
+	if (hasExtension(name, "atr") || hasExtension(name, "atx") || hasExtension(name, "scp") || hasExtension(name, "xfd") || hasExtension(name, "car")
 		|| hasExtension(name, "xex") || hasExtension(name, "cas")) {
 		return &a8Core;
 	}

@@ -2318,6 +2318,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 	bool xex = !tape && size >= 6 && data[0] == 0xFF && data[1] == 0xFF
 		&& (size % 0x2000 || nameHas(game->name, ".xex") || nameHas(game->name, ".com") || nameHas(game->name, ".exe"));
 	bool disk = !xex && !tape && ((size >= 16 && data[0] == 0x96 && data[1] == 0x02) || (size >= 16 && !memcmp(data, "AT8X", 4))
+		|| (size >= 16 && !memcmp(data, "SCP", 3))
 		|| (size % 128 == 0 && size >= 92160 && size <= 0x200000 && !(size == 0x20000 || size == 0x40000)));
 	if (tape) {
 		a8TapeLoad(a, data, size);
