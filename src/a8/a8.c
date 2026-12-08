@@ -53,21 +53,26 @@ static uint8_t spriteStep(struct Gtia* g, int x) {
 }
 
 // Where the players and missiles start, one bit per colour clock: on a clock that isn't one of
-// these, with every shift register empty, spriteStep changes nothing
-struct Starts {
-	uint64_t at[4];
-};
-
-static void startsOf(const struct Gtia* g, struct Starts* s) {
-	memset(s, 0, sizeof(*s));
-	for (int i = 0; i < 4; i++) {
-		s->at[g->hposp[i] >> 6] |= 1ull << (g->hposp[i] & 63);
-		s->at[g->hposm[i] >> 6] |= 1ull << (g->hposm[i] & 63);
+// these, with every shift register empty, spriteStep changes nothing. Made again when an HPOS
+// changes.
+static const struct A8Starts* startsOf(struct A8* a) {
+	const struct Gtia* g = &a->gtia;
+	struct A8Starts* s = &a->starts;
+	_Static_assert(offsetof(struct Gtia, hposm) == offsetof(struct Gtia, hposp) + 4, "HPOS together");
+	if (!a->startsMade || memcmp(a->startsFrom, g->hposp, 8)) {
+		a->startsMade = true;
+		memcpy(a->startsFrom, g->hposp, 8);
+		memset(s, 0, sizeof(*s));
+		for (int i = 0; i < 4; i++) {
+			s->at[g->hposp[i] >> 6] |= 1ull << (g->hposp[i] & 63);
+			s->at[g->hposm[i] >> 6] |= 1ull << (g->hposm[i] & 63);
+		}
 	}
+	return s;
 }
 
 // The first clock from x (before to) where an object starts
-static inline int nextStart(const struct Starts* s, int x, int to) {
+static inline int nextStart(const struct A8Starts* s, int x, int to) {
 	for (int w = x >> 6; w < 4 && w << 6 < to; w++) {
 		uint64_t bits = s->at[w];
 		if (w == x >> 6) {
@@ -81,7 +86,7 @@ static inline int nextStart(const struct Starts* s, int x, int to) {
 	return to;
 }
 
-static inline bool shiftersIdle(const struct Gtia* g, const struct Starts* s, int x) {
+static inline bool shiftersIdle(const struct Gtia* g, const struct A8Starts* s, int x) {
 	uint64_t shifting;
 	memcpy(&shifting, g->shift, sizeof(shifting));
 	return !shifting && !(s->at[(x >> 6) & 3] >> (x & 63) & 1);
@@ -89,12 +94,17 @@ static inline bool shiftersIdle(const struct Gtia* g, const struct Starts* s, in
 
 // Runs the players' and missiles' shifters on to a colour clock of the line without drawing
 static void spritesTo(struct A8* a, int clock) {
-	struct Starts starts;
-	startsOf(&a->gtia, &starts);
-	for (; a->spriteClock < clock; a->spriteClock++) {
-		if (!shiftersIdle(&a->gtia, &starts, a->spriteClock)) {
-			spriteStep(&a->gtia, a->spriteClock);
+	const struct A8Starts* starts = startsOf(a);
+	while (a->spriteClock < clock) {
+		uint64_t shifting;
+		memcpy(&shifting, a->gtia.shift, sizeof(shifting));
+		if (!shifting) {
+			a->spriteClock = nextStart(starts, a->spriteClock, clock);
+			if (a->spriteClock >= clock) {
+				break;
+			}
 		}
+		spriteStep(&a->gtia, a->spriteClock++);
 	}
 }
 
@@ -114,8 +124,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	// resolution when PRIOR leaves it, each pair of bits picking PF0-PF3
 	bool pseudo = a->pseudoE && !(g->prior & 0xC0) && pf->hiresLine;
 	bool hires = pf->hiresLine && !pseudo;
-	struct Starts starts;
-	startsOf(g, &starts);
+	const struct A8Starts* starts = startsOf(a);
 	// Without a player or missile on a clock, nothing collides and an ordinary line's pixel is its
 	// playfield colour
 	bool plain = !(g->prior & 0xC0) && !hires;
@@ -146,7 +155,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 			memcpy(&shifting, g->shift, sizeof(shifting));
 			if (!shifting) {
 				// No object here: no collisions, and the playfield's own colours
-				int stop = nextStart(&starts, x, to);
+				int stop = nextStart(starts, x, to);
 				if (out) {
 					uint32_t* o = out + (x - LEFT_CLOCK) * 2;
 					if (plain && x == LEFT_CLOCK && stop == LINE_END_CLOCK) {
@@ -183,7 +192,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 		if (pseudo && reg == COLPF2) {
 			reg = (uint8_t) (COLPF0 + (pf->hires[x] & 3));
 		}
-		uint8_t objects4 = shiftersIdle(g, &starts, x) ? 0 : spriteStep(g, x);
+		uint8_t objects4 = shiftersIdle(g, starts, x) ? 0 : spriteStep(g, x);
 		if (!objects4 && plain) {
 			if (out) {
 				out[(x - LEFT_CLOCK) * 2] = out[(x - LEFT_CLOCK) * 2 + 1] = a->colors[g->color[reg]];
