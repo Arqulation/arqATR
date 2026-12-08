@@ -51,20 +51,28 @@ struct Lynx {
 	// Mikey
 	struct Timer timer[12];
 	uint8_t irqs, dispctl, iodir, iodat, sysctl, serctl;
-	// The UART (ComLynx): a byte being sent and one waiting, and the one received. The ComLynx
-	// wire is shared, so a Lynx receives everything it sends.
-	uint8_t txNext, rxData;
-	uint8_t txBits;
-	bool txWaiting, rxReady, overrun;
-	// A bit lasts eight of timer 4's runs. The frame being sent (the byte, then the ninth bit) and
-	// when it started; the last frame to land, which one overlapping it on the wire joins
+	// The UART (ComLynx), clocked once every eight of timer 4's runs, when it last was and how
+	// long a bit lasted. The ComLynx wire is shared, so a Lynx receives everything it sends.
 	uint8_t prescale;
-	uint16_t txFrame, landedFrame;
-	uint64_t txStart, landedStart, landedEnd;
-	bool rxNinth, parityError;
-	// With two Lynxes linked: the frames the other one sent, until this one reaches their end
+	uint64_t bitAt;
+	uint32_t bitTicks;
+	// Sending: the frame as it goes on the wire from bit 0 (the start bit, the byte, the ninth bit,
+	// the stop bit), the bit it is at, the byte held to follow it, and the bit clocks still to
+	// wait before the start bit, the holding register's freeing and TXEMPTY (or the tick it shows)
+	uint16_t txWire;
+	uint8_t txBit, txHold, txStartWait, txReadyWait, txEmptyWait;
+	bool txActive, txHeld, txReady, txEmpty, txChained;
+	uint64_t txEmptyAt;
+	// Receiving: the wire read each bit clock (0 waiting for a start bit, 1-8 the byte, 9 the ninth
+	// bit, 10 the stop bit) and whether the other Lynx pulled it low; then two bytes kept, with
+	// their ninth bit and errors, the first of them showing
+	uint8_t rxStep, rxShift, rxHead, rxCount, rxQueue[2], rxFlags[2], rxData;
+	bool rxNinthIn, rxLinked, rxReady, rxNinth, parityError, framingError, rxBreak, overrun;
+	uint64_t rxPushedAt;
+	// With two Lynxes linked: the frames the other one put on the wire, until they are over
 	struct WireFrame {
-		uint64_t start, end;
+		uint64_t start;
+		uint32_t bitTicks;
 		uint16_t bits;
 	} wire[8];
 	uint8_t wireCount;
@@ -245,9 +253,11 @@ static const int8_t linkedTimer[12] = { 2, 3, 4, 5, -1, 7, -1, 8, 9, 10, 11, 1 }
 // That leaves out the display's timers, one that interrupts, the serial port's clock while a byte
 // is on the wire, and one whose clock is carried on to any of those. A sound channel's steps are
 // heard at their own ticks whenever they are counted.
+static bool uartBusy(const struct Lynx* l);
+
 static bool lazy(const struct Lynx* l, int i) {
 	for (;;) {
-		if (i == 0 || i == 2 || (i == 4 ? l->txBits != 0 : i < 8 && (l->timer[i].control & 0x80))) {
+		if (i == 0 || i == 2 || (i == 4 ? uartBusy(l) : i < 8 && (l->timer[i].control & 0x80))) {
 			return false;
 		}
 		i = linkedTimer[i];
@@ -303,50 +313,216 @@ static bool ninthBit(const struct Lynx* l, uint8_t data) {
 	return l->serctl & 0x10 ? (l->serctl & 1 ? odd : !odd) : l->serctl & 1;
 }
 
-// A frame off the wire into the receiver. One that overlapped the last is the same frame on the
-// wire, where a low bit from either Lynx wins.
-static void land(struct Lynx* l, uint16_t bits, uint64_t start, uint64_t end) {
-	if (start < l->landedEnd && l->landedStart < end) {
-		bits &= l->landedFrame;
-		start = start < l->landedStart ? start : l->landedStart;
-		end = end > l->landedEnd ? end : l->landedEnd;
-	} else {
-		if (l->rxReady) {
-			l->overrun = true;
-		}
-		l->rxReady = true;
+// The UART's interrupt is a level: while its cause lasts, clearing it in INTRST doesn't hold
+static void uartIrq(struct Lynx* l) {
+	if (((l->serctl & 0x80) && l->txReady) || ((l->serctl & 0x40) && l->rxReady)) {
+		l->irqs |= 0x10;
 	}
-	l->landedFrame = bits;
-	l->landedStart = start;
-	l->landedEnd = end;
-	l->rxData = (uint8_t) bits;
-	l->rxNinth = bits >> 8 & 1;
-	l->parityError = l->rxNinth != ninthBit(l, l->rxData);
 }
 
-static void uartSend(struct Lynx* l, uint8_t data, uint64_t at) {
-	l->txFrame = (uint16_t) (data | ninthBit(l, data) << 8);
-	l->txStart = at;
-	l->txBits = 11;
+static void rxShow(struct Lynx* l) {
+	l->rxReady = l->rxCount;
+	if (l->rxCount) {
+		uint8_t flags = l->rxFlags[l->rxHead];
+		l->rxData = l->rxQueue[l->rxHead];
+		l->rxNinth = flags & 1;
+		l->parityError = flags & 2;
+		l->framingError = flags & 4;
+		l->rxBreak = flags & 8;
+	}
 }
 
-// Timer 4 is the serial clock: a frame is eleven bits on the wire (start, eight, ninth, stop)
-static void uartClock(struct Lynx* l) {
-	l->prescale = (l->prescale + 1) & 7;
-	if (l->prescale || !l->txBits || --l->txBits) {
+// A byte in: a second waits behind the first if it came over the cable, or the first has been
+// there 800 µs; otherwise it takes the last one's place, an overrun
+static void rxPush(struct Lynx* l, uint8_t data, uint8_t flags, uint64_t now) {
+	bool room = !l->rxCount || (l->rxCount == 1 && (l->rxLinked || now - l->rxPushedAt >= 800 * 16));
+	if (!room) {
+		l->overrun = true;
+	}
+	int slot = (l->rxHead + l->rxCount - !room) & 1;
+	l->rxQueue[slot] = data;
+	l->rxFlags[slot] = flags;
+	l->rxPushedAt = now;
+	l->rxCount += room;
+	rxShow(l);
+}
+
+// The wire as this Lynx drives it, high when idle
+static bool txLevel(const struct Lynx* l) {
+	return !l->txActive || l->txStartWait || (l->txWire >> l->txBit & 1);
+}
+
+// The other Lynx's frames on the wire at a tick: a low bit from either wins
+static bool peerLevel(struct Lynx* l, uint64_t at) {
+	while (l->wireCount && l->wire[0].start + 11u * l->wire[0].bitTicks <= at) {
+		memmove(l->wire, l->wire + 1, --l->wireCount * sizeof(l->wire[0]));
+	}
+	bool level = true;
+	for (int i = 0; i < l->wireCount && l->wire[i].start <= at; i++) {
+		level &= l->wire[i].bits >> ((at - l->wire[i].start) / l->wire[i].bitTicks) & 1;
+	}
+	return level;
+}
+
+// A frame goes on the wire a bit from now, where the other Lynx sees it if the driver is the
+// open-collector one that shares the wire
+static void txPublish(struct Lynx* l, uint64_t now) {
+	struct Lynx* peer = l->peer;
+	if (peer && (l->serctl & 4) && peer->wireCount < 8 && l->bitTicks) {
+		peer->wire[peer->wireCount++] = (struct WireFrame) { now + l->bitTicks, l->bitTicks, l->txWire };
+		peer->timerDue = 0;
+	}
+}
+
+static void txBegin(struct Lynx* l, uint8_t data) {
+	l->txWire = (uint16_t) (data << 1 | ninthBit(l, data) << 9 | 0x400);
+	l->txBit = 0;
+	l->txActive = true;
+	l->txReady = l->txEmpty = l->txChained = false;
+	l->txEmptyWait = 0;
+	l->txEmptyAt = 0;
+}
+
+// The wire read at a bit clock: a low start bit, eight bits, the ninth, then the stop bit
+static void rxClock(struct Lynx* l, bool level, bool linked, uint64_t now) {
+	if (!l->rxStep) {
+		if (!level) {
+			l->rxStep = 1;
+			l->rxShift = 0;
+			l->rxLinked = linked;
+		}
 		return;
 	}
-	uint64_t end = l->clockAt;
-	land(l, l->txFrame, l->txStart, end);
-	struct Lynx* peer = l->peer;
-	// The open-collector driver is the one that shares the wire
-	if (peer && (l->serctl & 4) && peer->wireCount < 8) {
-		peer->wire[peer->wireCount++] = (struct WireFrame) { l->txStart, end, l->txFrame };
+	l->rxLinked |= linked;
+	if (l->rxStep <= 8) {
+		l->rxShift |= (uint8_t) (level << (l->rxStep++ - 1));
+	} else if (l->rxStep == 9) {
+		l->rxNinthIn = level;
+		l->rxStep = 10;
+	} else {
+		bool parity = l->rxNinthIn != ninthBit(l, l->rxShift);
+		rxPush(l, l->rxShift, (uint8_t) (l->rxNinthIn | parity << 1 | !level << 2 | (!level && !l->rxShift) << 3), now);
+		l->rxStep = 0;
+		uartIrq(l);
 	}
-	if (l->txWaiting) {
-		l->txWaiting = false;
-		uartSend(l, l->txNext, end);
+}
+
+// Timer 4 is the serial clock. While TXBRK holds the wire low nothing moves; otherwise each bit
+// clock reads the wire, then the transmitter steps: a write to an idle one waits a bit clock
+// before its start bit, frees the holding register at the second, and TXEMPTY shows a bit clock
+// after the stop bit; a held byte follows straight on
+static void uartClock(struct Lynx* l) {
+	if (l->serctl & 2) {
+		l->txEmpty = false;
+		return;
 	}
+	l->prescale = (l->prescale + 1) & 7;
+	if (l->prescale) {
+		return;
+	}
+	uint64_t const now = l->clockAt;
+	if (l->bitAt) {
+		l->bitTicks = (uint32_t) (now - l->bitAt);
+	}
+	l->bitAt = now;
+	bool own = txLevel(l), level = own && peerLevel(l, now);
+	rxClock(l, level, own && !level, now);
+	if (!l->txActive) {
+		if (l->txHeld) {
+			if (l->txReadyWait && --l->txReadyWait) {
+				return;
+			}
+			l->txHeld = false;
+			txBegin(l, l->txHold);
+			txPublish(l, now);
+			l->txReady = true;
+			l->txReadyWait = 0;
+			uartIrq(l);
+		} else if (l->txEmptyWait && !--l->txEmptyWait) {
+			l->txEmpty = true;
+		}
+		return;
+	}
+	if (!l->txReady && l->txReadyWait && !--l->txReadyWait) {
+		l->txReady = true;
+		uartIrq(l);
+	}
+	if (l->txStartWait) {
+		if (!--l->txStartWait) {
+			txPublish(l, now);
+		}
+		return;
+	}
+	if (++l->txBit < 11) {
+		return;
+	}
+	l->txActive = false;
+	l->txReady = true;
+	if (l->txHeld) {
+		l->txHeld = false;
+		txBegin(l, l->txHold);
+		txPublish(l, now);
+		l->txReady = l->txChained = true;
+		l->txReadyWait = 0;
+	} else {
+		l->txEmptyWait = !l->txChained;
+		l->txEmptyAt = l->txChained ? now + 1 : 0;
+		l->txChained = false;
+	}
+	uartIrq(l);
+}
+
+static void txWrite(struct Lynx* l, uint8_t value) {
+	if (!l->txActive && !(l->serctl & 2)) {
+		txBegin(l, value);
+		l->txStartWait = 1;
+		l->txReadyWait = 2;
+	} else {
+		l->txHold = value;
+		l->txHeld = true;
+		l->txReady = l->txEmpty = false;
+	}
+	uartIrq(l);
+}
+
+static void serctlWrite(struct Lynx* l, uint8_t value) {
+	bool wasBreak = l->serctl & 2;
+	l->serctl = value;
+	if (value & 8) {
+		l->parityError = l->framingError = l->overrun = l->rxBreak = false;
+	}
+	if (value & 2) {
+		l->txEmpty = l->txReady = false;
+	} else if (wasBreak && !l->txActive && l->txHeld) {
+		l->txReadyWait = 3;
+	} else if (!l->txActive && !l->txHeld) {
+		l->txEmpty = l->txReady = true;
+	}
+}
+
+static uint8_t serctlRead(struct Lynx* l) {
+	if (l->txEmptyAt && l->ticks >= l->txEmptyAt) {
+		l->txEmpty = true;
+		l->txEmptyAt = 0;
+	}
+	return (uint8_t) (l->txReady << 7 | l->rxReady << 6 | l->txEmpty << 5 | l->parityError << 4 | l->overrun << 3
+		| l->framingError << 2 | l->rxBreak << 1 | l->rxNinth);
+}
+
+static uint8_t serdatRead(struct Lynx* l) {
+	uint8_t data = l->rxData;
+	if (l->rxCount) {
+		l->rxHead ^= 1;
+		l->rxCount--;
+	}
+	rxShow(l);
+	uartIrq(l);
+	return data;
+}
+
+// Timer 4 is lazy while the UART has nothing under way
+static bool uartBusy(const struct Lynx* l) {
+	return l->txActive || l->txHeld || l->txEmptyWait || l->rxStep || l->wireCount;
 }
 
 static void timerUnderflow(struct Lynx* l, int i) {
@@ -464,8 +640,8 @@ static inline void timers(struct Lynx* l) {
 		}
 		timersDone(l);
 	}
-	bool serial = ((l->serctl & 0x80) && !l->txWaiting) || ((l->serctl & 0x40) && l->rxReady);
-	l->cpu.irq = l->irqs | (serial ? 0x10 : 0);
+	// The UART's interrupt goes to the CPU while SERCTL enables one of its causes
+	l->cpu.irq = l->irqs & (l->serctl & 0xC0 ? 0xFF : 0xEF);
 }
 
 // --- Suzy
@@ -1113,8 +1289,7 @@ static uint8_t mikeyRead(struct Lynx* l, uint8_t at) {
 		return l->mstereo;
 	case 0x80:
 	case 0x81:
-		// The UART's interrupt is a level, not a latch: it shows for as long as its cause lasts
-		return l->irqs | ((((l->serctl & 0x80) && !l->txWaiting) || ((l->serctl & 0x40) && l->rxReady)) ? 0x10 : 0);
+		return l->irqs;
 	case 0x84:
 	case 0x85:
 		return 0;
@@ -1125,12 +1300,9 @@ static uint8_t mikeyRead(struct Lynx* l, uint8_t at) {
 		// data out, is ever high (the external power pin high would mean the battery is failing)
 		return (l->iodat & l->iodir) | (~l->iodir & (l->eepromDo ? 0x10 : 0));
 	case 0x8C:
-		// The UART's status: the transmit buffer is free, everything has been sent, a byte came in
-		return (l->txWaiting ? 0 : 0x80) | (l->rxReady ? 0x40 : 0) | (!l->txWaiting && !l->txBits ? 0x20 : 0)
-			| (l->parityError ? 0x10 : 0) | (l->overrun ? 0x08 : 0) | (l->rxNinth ? 1 : 0);
+		return serctlRead(l);
 	case 0x8D:
-		l->rxReady = false;
-		return l->rxData;
+		return serdatRead(l);
 	case 0x92:
 		return l->dispctl;
 	default:
@@ -1218,6 +1390,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 		break;
 	case 0x80:
 		l->irqs &= ~value;
+		uartIrq(l);
 		break;
 	case 0x81:
 		l->irqs |= value;
@@ -1234,18 +1407,10 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 		l->addressData = value & 2;
 		break;
 	case 0x8C:
-		l->serctl = value;
-		if (value & 8) {
-			l->overrun = l->parityError = false;
-		}
+		serctlWrite(l, value);
 		break;
 	case 0x8D:
-		if (!l->txBits) {
-			uartSend(l, value, l->ticks);
-		} else {
-			l->txNext = value;
-			l->txWaiting = true;
-		}
+		txWrite(l, value);
 		break;
 	case 0x92:
 		l->dispctl = value;
@@ -1367,9 +1532,13 @@ static void power(struct Lynx* l) {
 	memset(l->reg, 0, sizeof(l->reg));
 	l->mapctl = 0;
 	l->pageMode = l->streamOpen = false;
-	l->txBits = l->prescale = l->wireCount = 0;
-	l->txWaiting = l->rxReady = l->overrun = l->parityError = l->rxNinth = false;
-	l->landedStart = l->landedEnd = 0;
+	l->prescale = l->txBit = l->txStartWait = l->txReadyWait = l->txEmptyWait = 0;
+	l->rxStep = l->rxHead = l->rxCount = l->wireCount = 0;
+	l->bitAt = l->txEmptyAt = l->rxPushedAt = 0;
+	l->bitTicks = 0;
+	l->txActive = l->txHeld = l->txChained = l->rxReady = l->rxNinth = false;
+	l->parityError = l->framingError = l->rxBreak = l->overrun = false;
+	l->txReady = l->txEmpty = true;
 	l->irqs = 0;
 	l->dispctl = 0;
 	l->line = 0;
@@ -1642,17 +1811,7 @@ static void runTo(struct Lynx* l, uint64_t until) {
 	}
 	bool second = l->shown;
 	while (!l->frameDone && l->ticks - l->frameStart < FRAME_LIMIT && l->ticks < until) {
-		// What the other Lynx sent lands at its end, or as soon as this one runs if it ran past it
 		l->stopAt = until;
-		if (l->wireCount) {
-			if (l->wire[0].end <= l->ticks) {
-				land(l, l->wire[0].bits, l->wire[0].start, l->wire[0].end);
-				memmove(l->wire, l->wire + 1, --l->wireCount * sizeof(l->wire[0]));
-				timers(l);
-				continue;
-			}
-			l->stopAt = l->wire[0].end < until ? l->wire[0].end : until;
-		}
 		if (l->jit && !trace && jitRun(l->jit)) {
 			if (second && l->frameDone) {
 				memcpy(l->shown, l->pixels, sizeof(l->pixels));
