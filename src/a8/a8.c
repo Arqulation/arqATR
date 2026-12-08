@@ -388,8 +388,20 @@ static int rowFetch(struct A8* a) {
 	static const uint8_t scale[4] = { 0, 4, 5, 6 };
 	n->rowBytes = modeBytes[n->instruction & 15] * scale[width] / 5;
 	a->pfRowAddr = n->scan;
-	for (int i = 0; i < n->rowBytes; i++) {
-		n->row[i] = anticRead(a, (n->scan & 0xF000) | ((n->scan + i) & 0xFFF));
+	// A page at a time where ANTIC sees the CPU's page
+	for (int i = 0; i < n->rowBytes;) {
+		uint16_t at = (uint16_t) ((n->scan & 0xF000) | ((n->scan + i) & 0xFFF));
+		int run = 0x100 - (at & 0xFF);
+		run = run < n->rowBytes - i ? run : n->rowBytes - i;
+		const uint8_t* page = a->page[at >> 8];
+		if (page && !(a->computer && at >= 0x4000 && at < 0x8000)) {
+			memcpy(n->row + i, page + (at & 0xFF), (size_t) run);
+		} else {
+			for (int k = 0; k < run; k++) {
+				n->row[i + k] = anticRead(a, (uint16_t) (at + k));
+			}
+		}
+		i += run;
 	}
 	n->scan = (n->scan & 0xF000) | ((n->scan + n->rowBytes) & 0xFFF);
 	return n->rowBytes;
@@ -933,23 +945,33 @@ static void pfEdges(const struct A8* a, uint8_t dmactl, int* start, int* end) {
 // Lays the playfield's fetches from a cycle of the line on: its names or bitmap (on a row's first
 // line) every 2, 4 or 8 cycles from the start to the end, and a text mode's character data three
 // cycles after each name, on every line
+static void lateFetches(struct A8* a) {
+	uint8_t late = 0;
+	for (int c = 107; c < LINE_CYCLES; c++) {
+		if (a->pfName[c - 1] | a->pfChar[c - 1]) {
+			late |= (uint8_t) (1 << (c - 107));
+		}
+	}
+	a->lateFetch = late;
+}
+
 static void pfFill(struct A8* a, int from) {
 	uint8_t mode = a->antic.instruction & 15;
 	for (int c = from; c < 116; c++) {
 		a->pfName[c] = a->pfChar[c] = 0;
 	}
-	if (mode < 2 || !a->pfActive) {
-		return;
-	}
-	int step = mode == 8 || mode == 9 ? 8 : mode == 6 || mode == 7 || (mode >= 10 && mode <= 12) ? 4 : 2;
-	for (int c = a->pfStart; c < a->pfEnd; c += step) {
-		if (c >= from && a->pfFirst) {
-			a->pfName[c] = 1;
+	if (mode >= 2 && a->pfActive) {
+		int step = mode == 8 || mode == 9 ? 8 : mode == 6 || mode == 7 || (mode >= 10 && mode <= 12) ? 4 : 2;
+		for (int c = a->pfStart; c < a->pfEnd; c += step) {
+			if (c >= from && a->pfFirst) {
+				a->pfName[c] = 1;
+			}
+			if (mode <= 7 && c + 3 >= from && c + 3 < 116) {
+				a->pfChar[c + 3] = 1;
+			}
 		}
-		if (mode <= 7 && c + 3 >= from && c + 3 < 116) {
-			a->pfChar[c + 3] = 1;
-		}
 	}
+	lateFetches(a);
 }
 
 // Nine refresh cycles every 4 from 25, each on the next free cycle
@@ -1061,6 +1083,7 @@ static void strayMap(struct A8* a) {
 	refreshCycles(map);
 	a->freeStale = true;
 	a->dmaKept = false;
+	lateFetches(a);
 }
 
 // The line's bytes into the ring, in its fetches' order: the write position starts again at
@@ -1143,6 +1166,7 @@ static void dmaMap(struct A8* a, bool firstLine) {
 			memcpy(a->dma, kept->dma, sizeof(a->dma));
 			memcpy(a->pfName, kept->name, sizeof(a->pfName));
 			memcpy(a->pfChar, kept->chr, sizeof(a->pfChar));
+			lateFetches(a);
 			a->freeStale = true;
 		} else {
 			memcpy(a->dmaFixed, map, sizeof(a->dmaFixed));
@@ -1401,12 +1425,9 @@ static inline int nextEvent(const struct A8* a) {
 			return 16;
 		}
 	}
-	for (c = c > 107 ? c : 107; c < LINE_CYCLES; c++) {
-		if (a->pfName[c - 1] | a->pfChar[c - 1]) {
-			return c;
-		}
-	}
-	return LINE_CYCLES;
+	c = c > 107 ? c : 107;
+	unsigned late = c < LINE_CYCLES ? a->lateFetch >> (c - 107) : 0;
+	return late ? c + __builtin_ctz(late) : LINE_CYCLES;
 }
 
 // The cycles after this one, up to the next event, in which POKEY stays quiet and no serial or
@@ -2193,10 +2214,10 @@ static void anticWrite(struct A8* a, uint16_t address, uint8_t value) {
 static void freeCycles(struct A8* a) {
 	int free = 0;
 	for (int c = 0; c < 116; c++) {
-		if (!a->dma[c]) {
-			a->freeCycle[free++] = c;
-		}
-		a->freeUpTo[c] = free;
+		// (Written ahead on every cycle, kept only when the cycle is free; free <= c, so in range)
+		a->freeCycle[free] = (uint8_t) c;
+		free += !a->dma[c];
+		a->freeUpTo[c] = (uint8_t) free;
 	}
 	a->freeStale = false;
 }
@@ -2966,6 +2987,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	a->pfKeyed = false;
 	a->pfBlank = false;
 	memset(a->lineKept, 0, sizeof(a->lineKept));
+	lateFetches(a);
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);

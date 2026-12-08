@@ -282,6 +282,8 @@ struct A8 {
 	} starts;
 	uint8_t startsFrom[8];
 	bool startsMade;
+	// Which of cycles 107-113 come after a playfield fetch, bit c - 107
+	uint8_t lateFetch;
 };
 
 enum { A8_XEX_NONE, A8_XEX_WAIT, A8_XEX_LOAD, A8_XEX_INIT, A8_XEX_DONE };
