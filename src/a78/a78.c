@@ -391,6 +391,10 @@ static const uint8_t* pageAt(struct A78* a, unsigned page) {
 	if (a->hsc && page >= 0x30 && page < 0x40 && (!a->xm || (a->xmCtrl1 & 8))) {
 		return a->hscRom + (page - 0x30) * 0x100;
 	}
+	unsigned biosPage = 0x100 - (a->biosSize >> 8);
+	if (a->bios && !a->biosRefused && !(a->inptctrl & 4) && page >= biosPage) {
+		return a->bios + (page - biosPage) * 0x100;
+	}
 	if (page < 0x40 || c->kind == A78_SOUPER || (c->pokeyAt >> 8) == page) {
 		return NULL;
 	}
@@ -1047,6 +1051,14 @@ static inline void busWrite(struct A78* a, uint16_t address, uint8_t value) {
 	} else if (address < 0x400) {
 		uint16_t low = address & 0xFF;
 		if (low < 0x20) {
+			if (!a->inptLocked) {
+				// INPTCTRL answers at every TIA address until it is locked. Locked with MARIA off,
+				// the BIOS has taken the game for a 2600 one.
+				a->inptctrl = value;
+				a->inptLocked = value & 1;
+				a->biosRefused = a->inptLocked && !(value & 2);
+				pages(a);
+			}
 			struct TiaSound* t = &a->tia;
 			switch (low) {
 			case 0x15:
@@ -1156,6 +1168,9 @@ static void power(struct A78* a) {
 	ym2151Reset(&a->ym);
 	a->ymUsed = false;
 	a->ymTime = a->time;
+	bool bios = a->bios && !a->biosRefused;
+	a->inptctrl = bios ? 0 : 7;
+	a->inptLocked = !bios;
 	cartReset(a);
 	pages(a);
 	a->maria.vblank = true;
@@ -1170,8 +1185,10 @@ static void power(struct A78* a) {
 	// Without the BIOS the cartridge starts as the BIOS would leave it: straight in 7800 mode,
 	// with the RIOT driving both joysticks' mode pins low (two-button mode), which some games
 	// rely on rather than setting it up themselves
-	a->riot.ddrB = 0x14;
-	a->riot.outB = 0x00;
+	if (!bios) {
+		a->riot.ddrB = 0x14;
+		a->riot.outB = 0x00;
+	}
 	a78CpuReset(a, &a->cpu);
 }
 
@@ -1310,6 +1327,12 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 		free(a);
 		return NULL;
 	}
+	// The BIOS for the game's TV system, if it was given: it shows the Atari logo and, on NTSC
+	// machines, checks the cartridge's signature before it starts the game
+	if (game->bios && game->biosSize == (a->pal ? 0x4000u : 0x1000u) && (a->bios = malloc(game->biosSize))) {
+		memcpy(a->bios, game->bios, game->biosSize);
+		a->biosSize = (uint32_t) game->biosSize;
+	}
 	a->lines = a->pal ? 313 : 263;
 	a->height = a->lines - 5 - A78_FIRST_LINE;
 	blipInit(&a->blip, a->pal ? 7093788.0 : 7159090.0, ATR_SAMPLE_RATE);
@@ -1326,8 +1349,9 @@ static void destroy(void* console) {
 	if (getenv("ATR_DEBUG")) {
 		fprintf(stderr, "dpp %04X dma %d rm %d cw %d kang %d charbase %04X bank %X\n", a->maria.dpp, a->maria.dmaOn,
 			a->maria.readMode, a->maria.twoByteChars, a->maria.kangaroo, a->maria.charbase, a->cart.map[2]);
-		fprintf(stderr, "type %04X kind %d pokey %04X ram %X, %s%s\n", a->cart.type, a->cart.kind, a->cart.pokeyAt,
-			a->cart.ramSize, a->pal ? "PAL" : "NTSC", a->cpu.jammed ? ", CPU jammed" : "");
+		fprintf(stderr, "type %04X kind %d pokey %04X ram %X, %s%s%s\n", a->cart.type, a->cart.kind, a->cart.pokeyAt,
+			a->cart.ramSize, a->pal ? "PAL" : "NTSC", a->cpu.jammed ? ", CPU jammed" : "",
+			!a->bios ? "" : a->biosRefused ? ", the BIOS refused the game" : ", through the BIOS");
 		if (a->xm) {
 			fprintf(stderr, "xm %02X %02X %02X %02X %02X, YM %s\n", a->xmCtrl1, a->xmCtrl4, a->xmCtrl5, a->xmCtrl2,
 				a->xmCtrl3, a->ymUsed ? "used" : "unused");
@@ -1343,6 +1367,7 @@ static void destroy(void* console) {
 	}
 #endif
 	jitDestroy(a->jit);
+	free(a->bios);
 	free(a->xmRam);
 	free(a->rom);
 	free(a);
@@ -1385,6 +1410,10 @@ static void run(void* console, const struct AtrInput* input) {
 		} else {
 			a78CpuStep(a, &a->cpu);
 		}
+	}
+	if (a->biosRefused && !(a->inptctrl & 2)) {
+		// The game starts again as it does without the BIOS
+		power(a);
 	}
 	// The frame ended at line 0; the CPU may have run a few clocks past it
 	uint32_t past = (uint32_t) (a->line * LINE_CLOCKS + a->lineClock);

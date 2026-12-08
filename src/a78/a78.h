@@ -90,6 +90,10 @@ struct A78 {
 	uint64_t ymTime;
 	uint32_t ymRemainder;
 	int ymLevel;
+	// INPTCTRL, which the BIOS sets and then locks: bit 1 turns MARIA on, bit 2 swaps the cartridge
+	// in for the BIOS. With the BIOS run, whether it turned the game away (taking it for a 2600 one)
+	uint8_t inptctrl;
+	bool inptLocked, biosRefused;
 	uint32_t colors[256];
 	struct Blip blip;
 	uint8_t* rom;
@@ -102,6 +106,9 @@ struct A78 {
 	uint64_t ticks, done;
 	bool jitOpen;
 	uint8_t* xmRam;
+	// The BIOS, when it is run: 4K (NTSC) or 16K (PAL) at the top of memory
+	uint8_t* bios;
+	uint32_t biosSize;
 	// Not in save states either: the picture, which each frame draws again
 	uint32_t pixels[A78_WIDTH * A78_MAX_HEIGHT];
 	uint8_t hscRom[0x1000];
