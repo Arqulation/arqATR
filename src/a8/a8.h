@@ -227,8 +227,9 @@ struct A8 {
 	// Not in a save state: the cartridge and disk images
 	uint8_t* rom;
 	uint32_t romSize;
-	bool bountyBob;
-	uint32_t bobBase;
+	// The 40K board, and where in the image its two banked windows start
+	bool board40k;
+	uint32_t base40k;
 	// Where each page reads from, or NULL where a read needs looking at (a8.c: pages)
 	const uint8_t* page[256];
 	struct A8Disk disk[4];

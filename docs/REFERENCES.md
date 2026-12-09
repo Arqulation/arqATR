@@ -112,15 +112,15 @@ Practical CI approach: run each test ROM and game for N frames headless, hash th
 
 Behaviours to get right [M unless marked]:
 
-- HMOVE at every CPU cycle, including late HMOVE (cycles 73 to 75), HMOVE during the visible line, and the extra motion clocks that produce the Cosmic Ark "starfield".
+- HMOVE at every CPU cycle, including late HMOVE (cycles 73 to 75), HMOVE during the visible line, and the extra motion clocks that produce the "starfield" a 1982 space shooter draws with them.
 - RESPx/RESMx/RESBL timing including resets during HBLANK and during an active copy; RESMP; NUSIZ changes mid-copy.
 - RSYNC (Stella once ignored it [S]).
 - Playfield and score-mode timing, PF register write delays, VDELP/VDELBL latching, colour write delays (Stella has a "delayed background colour" glitch option [S]).
 - Collision latches at pixel resolution; CXCLR timing.
 - INPT0–3 paddle capacitor charging and the VBLANK dump bit; INPT4/5 latching.
-- RIOT timer: interval change on underflow, reading INTIM at the wrap cycle, TIMINT flag behaviour (see the AtariAge INTIM thread, https://forums.atariage.com/topic/169798-intim-issue-in-berzerk/ [S]).
+- RIOT timer: interval change on underflow, reading INTIM at the wrap cycle, TIMINT flag behaviour (see the AtariAge thread on a 1982 maze shooter's INTIM issue, https://forums.atariage.com/topic/169798/ [S]).
 - Undriven TIA data-bus bits reading the last bus value.
-- TIA audio: 4-bit/5-bit polynomial counters, AUDC modes, volume-only sample playback (Quadrun), the two-per-scanline audio clock.
+- TIA audio: 4-bit/5-bit polynomial counters, AUDC modes, volume-only sample playback (a 1983 shooter's speech), the two-per-scanline audio clock.
 - NTSC/PAL/SECAM palettes and frame-size autodetection.
 - Bus stuffing (BUS mapper) and its dependence on console/TIA electrical behaviour.
 
@@ -203,7 +203,7 @@ Open replacement: Altirra's 5200 kernel, copyright 2008–2018 Avery Lee, under 
 
 ### 6. ROM formats
 
-`.a52`/`.bin` are raw with no header [M]. Sizes map to layouts: 4, 8, 16 and 32 KB images mirrored into $4000–$BFFF; 16 KB images are ambiguous between the one-chip and two-chip mirroring and need a CRC database or a user choice (atari800 asks); 40 KB is Bounty Bob; 64 KB to 512 KB "Super Cart" images are homebrew bankswitched. `.car` files carry a 16-byte "CART" header with a type number that includes 5200 types (see the Jindroush list above).
+`.a52`/`.bin` are raw with no header [M]. Sizes map to layouts: 4, 8, 16 and 32 KB images mirrored into $4000–$BFFF; 16 KB images are ambiguous between the one-chip and two-chip mirroring and need a CRC database or a user choice (atari800 asks); 40 KB is a 1984 platform game's board, two banked 4 KB windows and 8 KB fixed; 64 KB to 512 KB "Super Cart" images are homebrew bankswitched. `.car` files carry a 16-byte "CART" header with a type number that includes 5200 types (see the Jindroush list above).
 
 ---
 

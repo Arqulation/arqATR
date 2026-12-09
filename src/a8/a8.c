@@ -1895,11 +1895,11 @@ static void piaWrite(struct A8* a, uint16_t address, uint8_t value) {
 
 static void pages(struct A8* a);
 
-static void bountyBob(struct A8* a, uint16_t address) {
+static void switch40k(struct A8* a, uint16_t address) {
 	// Two banked 4K windows, each with its four hotspots
 	if ((address & 0xE000) == 0x4000 && (address & 0xFFF) >= 0xFF6 && (address & 0xFFF) <= 0xFF9) {
 		int window = address >> 12 & 1;
-		a->map[window] = a->bobBase + (window ? 0x4000 : 0) + ((address & 0xFFF) - 0xFF6) * 0x1000;
+		a->map[window] = a->base40k + (window ? 0x4000 : 0) + ((address & 0xFFF) - 0xFF6) * 0x1000;
 		pages(a);
 	}
 }
@@ -1967,7 +1967,7 @@ static const uint8_t* pageAt(struct A8* a, int page) {
 		}
 		if (page < 0xC0) {
 			uint32_t at = a->map[(page - 0x40) >> 4];
-			bool hotspot = a->bountyBob && (page & 0xEF) == 0x4F;
+			bool hotspot = a->board40k && (page & 0xEF) == 0x4F;
 			return at == 0xFFFFFFFFu || hotspot ? NULL : &a->rom[at + (address & 0xF00)];
 		}
 		return page >= 0xF8 ? &a->bios[address & 0x700] : NULL;
@@ -2031,8 +2031,8 @@ static inline uint8_t busRead(struct A8* a, uint16_t address) {
 	if (a->computer) {
 		value = computerRead(a, address);
 	} else if (address < 0xC000 || address >= 0xF800) {
-		if (a->bountyBob) {
-			bountyBob(a, address);
+		if (a->board40k) {
+			switch40k(a, address);
 		}
 		value = peek(a, address);
 	} else if (address < 0xD000) {
@@ -2134,8 +2134,8 @@ static inline void store(struct A8* a, uint16_t address, uint8_t value) {
 			jitWritten(a->jit, address, 1);
 		}
 	} else if (address < 0xC000) {
-		if (a->bountyBob) {
-			bountyBob(a, address);
+		if (a->board40k) {
+			switch40k(a, address);
 		}
 	} else if (address < 0xD000) {
 		gtiaWrite(a, address, value);
@@ -2820,12 +2820,12 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	if (size >= 0xA000) {
 		// The 40K board: two banked 4K windows over 16K each, and 8K fixed
 		// Dumps come in two orders: the fixed 8K last or first. The start address at $BFFE says which.
-		a->bountyBob = true;
+		a->board40k = true;
 		uint16_t start = a->rom[0x9FFE] | a->rom[0x9FFF] << 8;
-		a->bobBase = start >= 0x8000 && start < 0xC000 ? 0 : 0x2000;
-		uint32_t fixed = a->bobBase ? 0 : 0x8000;
-		a->map[0] = a->bobBase;
-		a->map[1] = a->bobBase + 0x4000;
+		a->base40k = start >= 0x8000 && start < 0xC000 ? 0 : 0x2000;
+		uint32_t fixed = a->base40k ? 0 : 0x8000;
+		a->map[0] = a->base40k;
+		a->map[1] = a->base40k + 0x4000;
 		a->map[4] = a->map[6] = fixed;
 		a->map[5] = a->map[7] = fixed + 0x1000;
 	} else if (size > 0x4000) {

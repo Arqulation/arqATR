@@ -2,7 +2,7 @@
 """a26games.py <Stella src/emucore/DefProps.hxx> > src/a26/games.inc: the facts about each known
 game that its ROM image doesn't carry, from Stella's properties (by MD5): its board when the
 image doesn't make it clear, its controllers, whether its ports or paddles are swapped, its
-difficulty switches and its TV system."""
+difficulty switches and its TV system. No names."""
 import re, sys
 
 BOARDS = {'2K': 'B_2K', '4K': 'B_4K', 'F8': 'B_F8', 'F8SC': 'B_F8', 'F6': 'B_F6', 'F6SC': 'B_F6', 'F4': 'B_F4',
@@ -20,7 +20,7 @@ for line in open(sys.argv[1]):
     f = re.findall(r'"((?:[^"\\]|\\.)*)"', line)
     if len(f) < 30:
         continue
-    md5, name, startBank, board, ldiff, rdiff, tv, swap = f[0], f[3], f[7], f[8], f[11], f[12], f[13], f[14]
+    md5, startBank, board, ldiff, rdiff, tv, swap = f[0], f[7], f[8], f[11], f[12], f[13], f[14]
     display = f[25]
     left, right, swapPaddles = f[15], f[18], f[21]
     flags = []
@@ -47,9 +47,9 @@ for line in open(sys.argv[1]):
     if tv == 'BW':
         flags.append('.bw = 1')
     if flags:
-        rows.append((md5, flags, name))
+        rows.append((md5, flags))
 print("// Made by tools/a26games.py from Stella's game properties (stella.pro, GPL-2.0-or-later): each")
 print('// game by the MD5 of its ROM, with the facts its image does not carry')
-for md5, flags, name in sorted(rows):
+for md5, flags in sorted(rows):
     digest = ', '.join('0x' + md5[i:i + 2] for i in range(0, 32, 2))
-    print(f'{{ {{ {digest} }}, {", ".join(flags)} }}, // {name}')
+    print(f'{{ {{ {digest} }}, {", ".join(flags)} }},')
