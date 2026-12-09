@@ -1316,6 +1316,16 @@ static uint8_t mikeyRead(struct Lynx* l, uint8_t at) {
 	}
 }
 
+// A borrow in written to a timer or sound channel is one clock of it, counting or not
+static void borrowClock(struct Lynx* l, struct Timer* t) {
+	if (t->count) {
+		t->count--;
+	} else {
+		l->clockAt = l->ticks;
+		timerUnderflow(l, (int) (t - l->timer));
+	}
+}
+
 static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 	if (at < 0x40) {
 		struct Timer* t = &l->timer[at < 0x20 ? at >> 2 : 8 + ((at - 0x20) >> 3)];
@@ -1346,6 +1356,12 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				break;
 			default:
 				t->shift = (t->shift & 0x0FF) | (value & 0xF0) << 4;
+				t->done = value & 8;
+				if (value & 2) {
+					borrowClock(l, t);
+					timerNow(l, (int) (t - l->timer));
+					timersDone(l);
+				}
 				return;
 			}
 		}
@@ -1368,6 +1384,9 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 			t->done = value & 8;
 			t->borrowOut = value & 1;
 			break;
+		}
+		if (reg == 3 && (value & 2)) {
+			borrowClock(l, t);
 		}
 		timerNow(l, (int) (t - l->timer));
 		timersDone(l);
