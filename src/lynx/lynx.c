@@ -130,6 +130,9 @@ struct Lynx {
 	uint32_t* shown;
 	uint32_t* pair;
 	uint64_t stopAt;
+	// The next DRAM refresh, while one costs the CPU (refreshing), else UINT64_MAX. It follows from
+	// the rest, so it isn't saved.
+	uint64_t refreshAt;
 	// The picture, which each frame with the display on draws again, and it turned
 	uint32_t pixels[WIDTH * HEIGHT];
 	uint32_t rotated[WIDTH * HEIGHT];
@@ -269,6 +272,27 @@ static bool lazy(const struct Lynx* l, int i) {
 
 // --- The display
 
+// DRAM refresh takes the bus for 4 ticks every 256, unless the display is fetching a line, which
+// refreshes the RAM as it goes
+static bool refreshing(const struct Lynx* l) {
+	return !(l->dispctl & 1) || l->line < 3 || l->line >= 3 + HEIGHT;
+}
+
+static void refreshCheck(struct Lynx* l) {
+	if (!refreshing(l)) {
+		l->refreshAt = UINT64_MAX;
+	} else if (l->refreshAt == UINT64_MAX) {
+		l->refreshAt = (l->ticks | 255) + 1;
+	}
+}
+
+static __attribute__((noinline)) void refresh(struct Lynx* l) {
+	while (l->refreshAt <= l->ticks) {
+		l->ticks += 4;
+		l->refreshAt += 256;
+	}
+}
+
 static void makePalette(struct Lynx* l) {
 	for (int i = 0; i < 16; i++) {
 		uint32_t r = l->bluered[i] & 15, g = l->green[i] & 15, b = l->bluered[i] >> 4;
@@ -303,6 +327,7 @@ static void scanLine(struct Lynx* l) {
 		}
 	}
 	l->line++;
+	refreshCheck(l);
 }
 
 // --- Timers
@@ -543,6 +568,7 @@ static void timerUnderflow(struct Lynx* l, int i) {
 		} else if (i == 2) {
 			l->line = 0;
 			l->frameDone = true;
+			refreshCheck(l);
 		}
 	} else {
 		soundSteps(l, t, l->clockAt, 0, 1);
@@ -611,9 +637,10 @@ static void timerNow(struct Lynx* l, int i) {
 	}
 }
 
-// The next look is due when the first timer runs out; the sound changed meanwhile is mixed
+// The next look is due when the first timer runs out or the RAM is next refreshed; the sound
+// changed meanwhile is mixed
 static void timersDone(struct Lynx* l) {
-	uint64_t due = UINT64_MAX;
+	uint64_t due = l->refreshAt;
 	for (int i = 0; i < 12; i++) {
 		if (l->timer[i].runsOut < due && !lazy(l, i)) {
 			due = l->timer[i].runsOut;
@@ -633,6 +660,7 @@ static void timersNow(struct Lynx* l) {
 // Those that have run out
 static inline void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
+		refresh(l);
 		for (int i = 0; i < 12; i++) {
 			if (l->timer[i].runsOut <= l->ticks && !lazy(l, i)) {
 				timerNow(l, i);
@@ -1432,6 +1460,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 		break;
 	case 0x92:
 		l->dispctl = value;
+		refreshCheck(l);
 		break;
 	case 0x94:
 		l->dispadr = (l->dispadr & 0xFF00) | value;
@@ -1453,6 +1482,15 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 
 // --- The bus
 
+// Mikey serves the timers and then the sound channels one 16 MHz tick each, every microsecond, and
+// a register of one waits for its turn: timer i's is tick 8 + i, the timers counting at tick 0
+static __attribute__((noinline)) void mikeyTurn(struct Lynx* l, uint16_t address) {
+	if ((address & 0xC0) == 0) {
+		unsigned turn = address & 0x20 ? 8 + (address >> 3 & 3) : address >> 2 & 7;
+		l->ticks += (turn + 8 - (unsigned) l->ticks) & 15;
+	}
+}
+
 static inline uint8_t memoryRead(struct Lynx* l, uint16_t address) {
 	if (address >= 0xFC00) {
 		if (address < 0xFD00) {
@@ -1463,6 +1501,7 @@ static inline uint8_t memoryRead(struct Lynx* l, uint16_t address) {
 			}
 		} else if (address < 0xFE00) {
 			if (!(l->mapctl & 2)) {
+				mikeyTurn(l, address);
 				timersNow(l);
 				timers(l);
 				return mikeyRead(l, address);
@@ -1520,6 +1559,7 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 		}
 	} else if (address < 0xFE00) {
 		if (!(l->mapctl & 2)) {
+			mikeyTurn(l, address);
 			timersNow(l);
 			timers(l);
 			mikeyWrite(l, address, value);
@@ -1568,6 +1608,8 @@ static void power(struct Lynx* l) {
 	l->irqs = 0;
 	l->dispctl = 0;
 	l->line = 0;
+	l->refreshAt = UINT64_MAX;
+	refreshCheck(l);
 	l->shifter = 0;
 	l->counter = 0;
 	l->strobe = false;
@@ -1857,6 +1899,8 @@ static void runTo(struct Lynx* l, uint64_t until) {
 			l->frameDone = false;
 		}
 	}
+	// Compiled code may stop with something due that the interpreter would have run by now
+	timers(l);
 	l->stopAt = UINT64_MAX;
 }
 
@@ -2005,6 +2049,11 @@ static void loadOne(struct Lynx* l, const uint8_t* data) {
 	}
 	memcpy(l, data, STATE_SIZE);
 	l->cart = cart;
+	l->refreshAt = UINT64_MAX;
+	refreshCheck(l);
+	if (l->refreshAt < l->timerDue) {
+		l->timerDue = l->refreshAt;
+	}
 	if (jit) {
 		jitMemory(jit, ramTop(l), l->pageMode);
 	}
