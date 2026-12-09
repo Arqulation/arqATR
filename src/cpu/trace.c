@@ -17,6 +17,14 @@ static inline uint8_t traceRead(struct Trace* t, uint16_t address) {
 	return at < 3 ? t->bytes[at] : t->data;
 }
 
+static inline uint8_t traceData(struct Trace* t, uint16_t address) {
+	uint8_t value = traceRead(t, address);
+	if (t->count <= TRACE_MAX) {
+		t->fetch[t->count - 1] = false;
+	}
+	return value;
+}
+
 static inline void traceWrite(struct Trace* t, uint16_t address, uint8_t value) {
 	if (t->count < TRACE_MAX) {
 		t->address[t->count] = address;
@@ -28,6 +36,7 @@ static inline void traceWrite(struct Trace* t, uint16_t address, uint8_t value) 
 
 #define M6502_BUS struct Trace
 #define M6502_RD(m, a) traceRead(m, a)
+#define M6502_RD_DATA(m, a) traceData(m, a)
 #define M6502_WR(m, a, v) traceWrite(m, a, v)
 #define M6502_NAME(x) traceNmos##x
 #define M6502_CMOS 0

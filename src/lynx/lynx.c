@@ -1472,6 +1472,13 @@ static inline uint8_t busRead(struct Lynx* l, uint16_t address) {
 	return memoryRead(l, address);
 }
 
+// An instruction's data, never part of its stream, even at the address of its last byte
+static inline uint8_t busData(struct Lynx* l, uint16_t address) {
+	l->ticks += CYCLE_TICKS;
+	l->streamOpen = false;
+	return memoryRead(l, address);
+}
+
 // Where the RAM stops being plain: Suzy, Mikey, the boot ROM and MAPCTL, as MAPCTL leaves them
 static uint32_t ramTop(const struct Lynx* l) {
 	return !(l->mapctl & 1) ? 0xFC00 : !(l->mapctl & 2) ? 0xFD00 : !(l->mapctl & 4) ? 0xFE00 : 0xFFF8;
@@ -1518,6 +1525,7 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 
 #define M6502_BUS struct Lynx
 #define M6502_RD(m, a) busRead(m, a)
+#define M6502_RD_DATA(m, a) busData(m, a)
 #define M6502_WR(m, a, v) busWrite(m, a, v)
 #define M6502_NAME(x) lynxCpu##x
 #define M6502_CMOS 1

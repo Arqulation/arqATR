@@ -6,6 +6,7 @@
 //   M6502_NAME(x)       a prefix for the functions made here (e.g. a26Cpu##x)
 //   M6502_BUS           the type passed through to the bus (the console)
 //   M6502_RD(m, a)      a read cycle at a, giving the byte
+//   M6502_RD_DATA(m, a) optionally, a read of an instruction's data (M6502_RD if not defined)
 //   M6502_WR(m, a, v)   a write cycle
 //   M6502_CMOS          0 for the NMOS chip with its undocumented opcodes; 1 for a 65C02 without
 //                       the bit instructions (the 65SC02, Synertek's); 2 with them (Rockwell's);
@@ -18,7 +19,13 @@
 #define M6502_CMOS 0
 #endif
 
+#ifndef M6502_RD_DATA
+#define M6502_RD_DATA(m, a) M6502_RD(m, a)
+#endif
+
 #define RD(a) M6502_NAME(Read)(m, c, (uint16_t) (a))
+// An immediate operand is an instruction byte
+#define RDD(a) (imm ? RD(a) : M6502_NAME(ReadData)(m, c, (uint16_t) (a)))
 #define WR(a, v) M6502_NAME(Write)(m, c, (uint16_t) (a), (uint8_t) (v))
 
 // Interrupts are sampled at the end of every cycle; I's value then is what counts.
@@ -29,6 +36,12 @@ static inline void M6502_NAME(Sample)(struct M6502* c) {
 
 static inline uint8_t M6502_NAME(Read)(M6502_BUS* m, struct M6502* c, uint16_t a) {
 	uint8_t v = M6502_RD(m, a);
+	M6502_NAME(Sample)(c);
+	return v;
+}
+
+static inline uint8_t M6502_NAME(ReadData)(M6502_BUS* m, struct M6502* c, uint16_t a) {
+	uint8_t v = M6502_RD_DATA(m, a);
 	M6502_NAME(Sample)(c);
 	return v;
 }
@@ -327,15 +340,15 @@ static inline uint16_t M6502_NAME(Base)(M6502_BUS* m, struct M6502* c, uint8_t i
 
 // Read-modify-write: the NMOS chip writes the old value back while it works, the 65SC02 reads again
 #if M6502_CMOS
-#define RMW(op) do { uint8_t v = RD(ea); RD(ea); v = M6502_NAME(op)(c, v); WR(ea, v); } while (0)
+#define RMW(op) do { uint8_t v = RDD(ea); RDD(ea); v = M6502_NAME(op)(c, v); WR(ea, v); } while (0)
 #else
-#define RMW(op) do { uint8_t v = RD(ea); WR(ea, v); v = M6502_NAME(op)(c, v); WR(ea, v); } while (0)
+#define RMW(op) do { uint8_t v = RDD(ea); WR(ea, v); v = M6502_NAME(op)(c, v); WR(ea, v); } while (0)
 #endif
 
-#define A_IMM (ea = c->pc++)
+#define A_IMM (ea = c->pc++, imm = true)
 #define A_ZP (ea = RD(c->pc++))
-#define A_ZPX (ea = RD(c->pc++), RD(ea), ea = (uint8_t) (ea + c->x))
-#define A_ZPY (ea = RD(c->pc++), RD(ea), ea = (uint8_t) (ea + c->y))
+#define A_ZPX (ea = RD(c->pc++), RDD(ea), ea = (uint8_t) (ea + c->x))
+#define A_ZPY (ea = RD(c->pc++), RDD(ea), ea = (uint8_t) (ea + c->y))
 #define A_ABS (ea = RD(c->pc++), ea |= RD(c->pc++) << 8)
 #define A_ABX (ea = M6502_NAME(Indexed)(m, c, c->x, false))
 #define A_ABY (ea = M6502_NAME(Indexed)(m, c, c->y, false))
@@ -345,21 +358,21 @@ static inline uint16_t M6502_NAME(Base)(M6502_BUS* m, struct M6502* c, uint8_t i
 #define A_IZY (ea = M6502_NAME(IndirectY)(m, c, false))
 #define A_IZYW (ea = M6502_NAME(IndirectY)(m, c, true))
 // 65SC02: (zp)
-#define A_IZP (ea = RD(c->pc++), tmp = RD(ea), ea = tmp | RD((uint8_t) (ea + 1)) << 8)
+#define A_IZP (ea = RD(c->pc++), tmp = RDD(ea), ea = tmp | RD((uint8_t) (ea + 1)) << 8)
 
-#define OP_ORA (c->a |= RD(ea), SETNZ(c->a))
-#define OP_AND (c->a &= RD(ea), SETNZ(c->a))
-#define OP_EOR (c->a ^= RD(ea), SETNZ(c->a))
-#define OP_ADC M6502_NAME(Adc)(m, c, ea, RD(ea))
-#define OP_SBC M6502_NAME(Sbc)(m, c, ea, RD(ea))
-#define OP_CMP M6502_NAME(Cmp)(c, c->a, RD(ea))
-#define OP_CPX M6502_NAME(Cmp)(c, c->x, RD(ea))
-#define OP_CPY M6502_NAME(Cmp)(c, c->y, RD(ea))
-#define OP_LDA (c->a = RD(ea), SETNZ(c->a))
-#define OP_LDX (c->x = RD(ea), SETNZ(c->x))
-#define OP_LDY (c->y = RD(ea), SETNZ(c->y))
-#define OP_BIT M6502_NAME(Bit)(c, RD(ea))
-#define OP_NOP RD(ea)
+#define OP_ORA (c->a |= RDD(ea), SETNZ(c->a))
+#define OP_AND (c->a &= RDD(ea), SETNZ(c->a))
+#define OP_EOR (c->a ^= RDD(ea), SETNZ(c->a))
+#define OP_ADC M6502_NAME(Adc)(m, c, ea, RDD(ea))
+#define OP_SBC M6502_NAME(Sbc)(m, c, ea, RDD(ea))
+#define OP_CMP M6502_NAME(Cmp)(c, c->a, RDD(ea))
+#define OP_CPX M6502_NAME(Cmp)(c, c->x, RDD(ea))
+#define OP_CPY M6502_NAME(Cmp)(c, c->y, RDD(ea))
+#define OP_LDA (c->a = RDD(ea), SETNZ(c->a))
+#define OP_LDX (c->x = RDD(ea), SETNZ(c->x))
+#define OP_LDY (c->y = RDD(ea), SETNZ(c->y))
+#define OP_BIT M6502_NAME(Bit)(c, RDD(ea))
+#define OP_NOP RDD(ea)
 
 // The eight addressing modes of ORA, AND, EOR, ADC, LDA, CMP and SBC
 #define ALU(base, op) \
@@ -392,7 +405,7 @@ static inline uint16_t M6502_NAME(Base)(M6502_BUS* m, struct M6502* c, uint8_t i
 #define OP_RRA(v) (v = M6502_NAME(Ror)(c, v), M6502_NAME(Adc)(m, c, ea, v))
 #define OP_DCP(v) (v--, M6502_NAME(Cmp)(c, c->a, v))
 #define OP_ISC(v) (v++, M6502_NAME(Sbc)(m, c, ea, v))
-#define RMW2(op) do { uint8_t v = RD(ea); WR(ea, v); op(v); WR(ea, v); } while (0)
+#define RMW2(op) do { uint8_t v = RDD(ea); WR(ea, v); op(v); WR(ea, v); } while (0)
 // The seven modes of the undocumented read-modify-write group
 #define UNDOC(base, op) \
 	case base + 0x03: A_IZX; RMW2(op); break; \
@@ -423,6 +436,7 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 	}
 	uint16_t ea;
 	uint16_t tmp;
+	bool imm = false;
 	(void) tmp;
 	uint8_t opcode = RD(c->pc++);
 	switch (opcode) {
@@ -541,11 +555,11 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 		A_ABS;
 #if M6502_CMOS
 		// The 65C02 takes a cycle to carry into the pointer's high byte
-		tmp = RD(ea);
+		tmp = RDD(ea);
 		RD((ea & 0xFF00) | ((ea + 1) & 0xFF));
 		c->pc = tmp | RD(ea + 1) << 8;
 #else
-		tmp = RD(ea);
+		tmp = RDD(ea);
 		c->pc = tmp | RD((ea & 0xFF00) | ((ea + 1) & 0xFF)) << 8;
 #endif
 		break;
@@ -571,11 +585,11 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 
 	case 0x0B:
 	case 0x2B: A_IMM; OP_AND; SETC(c->a & 0x80); break;
-	case 0x4B: A_IMM; c->a &= RD(ea); c->a = M6502_NAME(Lsr)(c, c->a); break;
+	case 0x4B: A_IMM; c->a &= RDD(ea); c->a = M6502_NAME(Lsr)(c, c->a); break;
 	case 0x6B: {
 		// ARR: AND, then a rotate whose flags come from the adder's leftovers
 		A_IMM;
-		uint8_t t = c->a & RD(ea);
+		uint8_t t = c->a & RDD(ea);
 		uint8_t carry = (c->p & FLAG_C) << 7;
 		c->a = t >> 1 | carry;
 		if (c->p & FLAG_D) {
@@ -597,11 +611,11 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 		break;
 	}
 	// ANE and LXA: A's own outputs fight the bus; $EE is what most chips settle on
-	case 0x8B: A_IMM; c->a = (c->a | 0xEE) & c->x & RD(ea); SETNZ(c->a); break;
-	case 0xAB: A_IMM; c->a = c->x = (c->a | 0xEE) & RD(ea); SETNZ(c->a); break;
+	case 0x8B: A_IMM; c->a = (c->a | 0xEE) & c->x & RDD(ea); SETNZ(c->a); break;
+	case 0xAB: A_IMM; c->a = c->x = (c->a | 0xEE) & RDD(ea); SETNZ(c->a); break;
 	case 0xCB: {
 		A_IMM;
-		uint8_t v = RD(ea);
+		uint8_t v = RDD(ea);
 		uint8_t ax = c->a & c->x;
 		SETC(ax >= v);
 		c->x = ax - v;
@@ -627,7 +641,7 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 		c->s = c->a & c->x;
 		M6502_NAME(StoreHigh)(m, c, tmp, c->y, c->s);
 		break;
-	case 0xBB: A_ABY; c->a = c->x = c->s = c->s & RD(ea); SETNZ(c->a); break;
+	case 0xBB: A_ABY; c->a = c->x = c->s = c->s & RDD(ea); SETNZ(c->a); break;
 
 	case 0x1A: case 0x3A: case 0x5A: case 0x7A: case 0xDA: case 0xFA: RD(c->pc); break;
 	case 0x80: case 0x82: case 0x89: case 0xC2: case 0xE2: A_IMM; OP_NOP; break;
@@ -654,7 +668,7 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 	case 0xD2: A_IZP; OP_CMP; break;
 	case 0xF2: A_IZP; OP_SBC; break;
 
-	case 0x89: A_IMM; c->p = (c->p & ~FLAG_Z) | (c->a & RD(ea) ? 0 : FLAG_Z); break;
+	case 0x89: A_IMM; c->p = (c->p & ~FLAG_Z) | (c->a & RDD(ea) ? 0 : FLAG_Z); break;
 	case 0x34: A_ZPX; OP_BIT; break;
 	case 0x3C: A_ABX; OP_BIT; break;
 	case 0x1A: RD(c->pc); c->a++; SETNZ(c->a); break;
@@ -665,7 +679,7 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 		ea |= RD(c->pc) << 8;
 		RD(c->pc - 1);
 		ea += c->x;
-		tmp = RD(ea);
+		tmp = RDD(ea);
 		c->pc = tmp | RD(ea + 1) << 8;
 		break;
 
@@ -680,10 +694,10 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 	case 0x9E: A_ABXW; WR(ea, 0); break;
 
 	// TSB and TRB: Z from A AND memory, then A's bits set or cleared in memory
-	case 0x04: A_ZP; tmp = RD(ea); RD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp | c->a); break;
-	case 0x0C: A_ABS; tmp = RD(ea); RD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp | c->a); break;
-	case 0x14: A_ZP; tmp = RD(ea); RD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp & ~c->a); break;
-	case 0x1C: A_ABS; tmp = RD(ea); RD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp & ~c->a); break;
+	case 0x04: A_ZP; tmp = RDD(ea); RDD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp | c->a); break;
+	case 0x0C: A_ABS; tmp = RDD(ea); RDD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp | c->a); break;
+	case 0x14: A_ZP; tmp = RDD(ea); RDD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp & ~c->a); break;
+	case 0x1C: A_ABS; tmp = RDD(ea); RDD(ea); c->p = (c->p & ~FLAG_Z) | (c->a & tmp ? 0 : FLAG_Z); WR(ea, tmp & ~c->a); break;
 
 	// The unused opcodes are NOPs of several lengths
 	case 0x02: case 0x22: case 0x42: case 0x62: case 0x82: case 0xC2: case 0xE2: A_IMM; OP_NOP; break;
@@ -693,15 +707,15 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 #if M6502_CMOS >= 2
 	// RMB and SMB: a bit of a zero page byte cleared or set
 	case 0x07: case 0x17: case 0x27: case 0x37: case 0x47: case 0x57: case 0x67: case 0x77:
-		A_ZP; tmp = RD(ea); RD(ea); WR(ea, tmp & ~(1 << (opcode >> 4))); break;
+		A_ZP; tmp = RDD(ea); RDD(ea); WR(ea, tmp & ~(1 << (opcode >> 4))); break;
 	case 0x87: case 0x97: case 0xA7: case 0xB7: case 0xC7: case 0xD7: case 0xE7: case 0xF7:
-		A_ZP; tmp = RD(ea); RD(ea); WR(ea, tmp | 1 << ((opcode >> 4) - 8)); break;
+		A_ZP; tmp = RDD(ea); RDD(ea); WR(ea, tmp | 1 << ((opcode >> 4) - 8)); break;
 	// BBR and BBS: a branch on a bit of a zero page byte
 	case 0x0F: case 0x1F: case 0x2F: case 0x3F: case 0x4F: case 0x5F: case 0x6F: case 0x7F:
 	case 0x8F: case 0x9F: case 0xAF: case 0xBF: case 0xCF: case 0xDF: case 0xEF: case 0xFF: {
 		A_ZP;
-		tmp = RD(ea);
-		RD(ea);
+		tmp = RDD(ea);
+		RDD(ea);
 		int8_t offset = (int8_t) RD(c->pc++);
 		if ((tmp >> ((opcode >> 4) & 7) & 1) == opcode >> 7) {
 			RD(c->pc);
@@ -738,6 +752,7 @@ static void M6502_NAME(Step)(M6502_BUS* m, struct M6502* c) {
 }
 
 #undef RD
+#undef RDD
 #undef WR
 #undef SETNZ
 #undef SETC
