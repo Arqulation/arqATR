@@ -1,184 +1,183 @@
 // Made by tools/a78games.py from MAME's a7800 software list: CRC-32, .a78 cartridge type bits, PAL
-{ 0x0198AED4, 0x0000, 0 }, // Jr. Pac-Man (NTSC)
-{ 0x020EFE25, 0x0000, 0 }, // Centipede (NTSC)
-{ 0x02764A86, 0x0002, 1 }, // Barnyard Blaster (PAL)
-{ 0x057D9C3C, 0x0000, 1 }, // Hat Trick (PAL)
-{ 0x05A2B94C, 0x0002, 0 }, // Ace of Aces (NTSC)
-{ 0x065E063F, 0x0000, 0 }, // Donkey Kong (NTSC)
-{ 0x065F3873, 0x0002, 1 }, // Mat Mania Challenge (PAL)
-{ 0x0818D8CD, 0x0006, 0 }, // Jinks (NTSC)
-{ 0x08EB2B5A, 0x0000, 0 }, // Armor Attack II
-{ 0x0A43D1C5, 0x0000, 1 }, // Donkey Kong (PAL)
-{ 0x0E6A8443, 0x0000, 1 }, // Space Duel (PAL)
-{ 0x0F2F66F8, 0x0000, 0 }, // GATO (NTSC, prototype, 198712xx)
-{ 0x0F87FD7B, 0x0006, 1 }, // Tower Toppler (PAL)
-{ 0x12EFEB07, 0x0000, 1 }, // Choplifter! (PAL)
-{ 0x13B68650, 0x0000, 0 }, // Super Skateboardin' (NTSC)
-{ 0x15DE2327, 0x0000, 0 }, // GATO (NTSC, prototype, 19870727)
-{ 0x16B54D5B, 0x0000, 1 }, // Title Match Pro Wrestling (PAL)
-{ 0x177FC850, 0x0002, 1 }, // Meltdown (PAL)
-{ 0x187EC84E, 0x0002, 0 }, // Midnight Mutants (NTSC)
-{ 0x1A0A3EB3, 0x0000, 0 }, // Galaga (NTSC)
-{ 0x1A6B1E88, 0x0000, 0 }, // Meteor Shower (NTSC)
-{ 0x1B3DD167, 0x0000, 0 }, // Pac-Pollux (NTSC)
-{ 0x1C5A1082, 0x0000, 0 }, // Donkey Kong Jr. (NTSC)
-{ 0x1E219482, 0x0002, 0 }, // Motor Psycho (NTSC)
-{ 0x1E85A87F, 0x0000, 0 }, // Moon Cresta (NTSC)
-{ 0x20C5DB80, 0x0002, 1 }, // Ace of Aces (PAL)
-{ 0x224B93D4, 0x0001, 0 }, // Froggie
-{ 0x297899BB, 0x0000, 0 }, // Kung-Fu Master (NTSC)
-{ 0x2A0A93BE, 0x0002, 1 }, // Fatal Run (PAL)
-{ 0x2B5382B7, 0x0002, 1 }, // Ninja Golf (PAL)
-{ 0x2C430BCE, 0x0000, 0 }, // Joust (NTSC)
-{ 0x2C67FEA7, 0x000A, 0 }, // Donkey Kong (NTSC, demo, XM enhanced, V1.2, for ProSystem Emulator)
-{ 0x2F211F7F, 0x0006, 0 }, // Plutos (prototype)
-{ 0x2FDDAD78, 0x0002, 0 }, // Sentinel (NTSC, prototype)
-{ 0x30D641FF, 0x0000, 0 }, // Santa Simon (NTSC)
-{ 0x3124B41C, 0x0000, 0 }, // b*nQ (NTSC)
-{ 0x33991EE8, 0x0000, 1 }, // Desert Falcon (PAL)
-{ 0x33F8A8F6, 0x0000, 1 }, // Centipede (PAL)
-{ 0x366777F1, 0x0002, 0 }, // Dark Chambers (NTSC)
-{ 0x3796705F, 0x0000, 0 }, // GATO (NTSC, prototype, 198711xx)
-{ 0x38BB45BA, 0x0002, 1 }, // Motor Psycho (PAL)
-{ 0x39296DA2, 0x0000, 0 }, // Worm!
-{ 0x3A935531, 0x0000, 0 }, // K.C. Munchkin!
-{ 0x3B1F2F47, 0x0006, 0 }, // Impossible Mission (NTSC)
-{ 0x3CEC4BE8, 0x0002, 1 }, // Mean 18 (PAL)
-{ 0x3FBE74CE, 0x0001, 0 }, // 7800 Dev. Card
-{ 0x40B629A1, 0x0000, 0 }, // GATO (NTSC, prototype, 19870611)
-{ 0x415A28AD, 0x0000, 0 }, // Super Pac-Man (NTSC)
-{ 0x419BFF61, 0x0000, 0 }, // Choplifter! (NTSC)
-{ 0x4407BA04, 0x0006, 0 }, // Tower Toppler (NTSC)
-{ 0x46DD9662, 0x0002, 1 }, // Scrapyard Dog (PAL)
-{ 0x47340DF9, 0x0002, 1 }, // Sentinel (PAL)
-{ 0x47D02BB1, 0x0000, 0 }, // Food Fight (NTSC, prototype)
-{ 0x4A8F2171, 0x0002, 0 }, // Meltdown (NTSC)
-{ 0x4BAEAC35, 0x0000, 0 }, // Ultra Pac-Man (NTSC)
-{ 0x4D634BF5, 0x0100, 1 }, // Double Dragon (PAL)
-{ 0x4E3B9E64, 0x0002, 0 }, // Planet Smashers (NTSC)
-{ 0x5049E4BE, 0x0000, 0 }, // Crazy Otto (NTSC, Ms. Pac-Man hack)
-{ 0x50CB13F3, 0x0000, 0 }, // Dig Dug (NTSC)
-{ 0x50FD19CB, 0x0002, 1 }, // Crack'ed (PAL)
-{ 0x513CB9EE, 0x0000, 0 }, // Tomcat - The F-14 Fighter Simulator (NTSC)
-{ 0x53E277F6, 0x0000, 0 }, // Desert Falcon (NTSC, alternate)
-{ 0x547B7906, 0x0000, 0 }, // Pole Position II (prototype)
-{ 0x553EA894, 0x0000, 0 }, // Pac-Man Collection! (NTSC)
-{ 0x56239D62, 0x0000, 0 }, // Asteroids Deluxe (NTSC)
-{ 0x5637C44A, 0x0000, 1 }, // Crazy Otto (PAL, Ms. Pac-Man hack)
-{ 0x56AC5864, 0x0000, 1 }, // FailSafe (PAL)
-{ 0x5990A9F8, 0x0000, 1 }, // Galaga (PAL)
-{ 0x5CC8C34F, 0x0002, 0 }, // Scrapyard Dog (NTSC)
-{ 0x5FD9A141, 0x0002, 0 }, // Xenophobe (NTSC)
-{ 0x63D1C7C1, 0x0200, 0 }, // F-18 Hornet (NTSC)
-{ 0x64D9C4BE, 0x0002, 1 }, // Fight Night (PAL)
-{ 0x6510B674, 0x000A, 1 }, // Donkey Kong (PAL, demo, XM enhanced, V1.2, for ProSystem Emulator)
-{ 0x65AE616E, 0x0006, 0 }, // Sirius (prototype)
-{ 0x65C6DF3F, 0x0006, 0 }, // Summer Games (NTSC)
-{ 0x67C8AF57, 0x0000, 0 }, // Star Wars 7800 (NTSC, hack)
-{ 0x67EBF1ED, 0x0000, 0 }, // FailSafe (NTSC)
-{ 0x68D48FDC, 0x0000, 1 }, // Baseball (PAL)
-{ 0x6A19F0FE, 0x000A, 1 }, // Alien Brigade (PAL)
-{ 0x6B27EA2C, 0x0000, 1 }, // Super Huey (PAL)
-{ 0x6C8D9E68, 0x0002, 1 }, // Karateka (PAL)
-{ 0x6E170055, 0x000A, 0 }, // Donkey Kong (NTSC, demo, XM enhanced, older)
-{ 0x715E1A2F, 0x0000, 0 }, // GATO (NTSC, prototype, 198801xx)
-{ 0x71846500, 0x0000, 0 }, // Super Huey (NTSC)
-{ 0x720EBC74, 0x0002, 0 }, // Fight Night (NTSC)
-{ 0x729DD769, 0x0000, 0 }, // 7800 Pro System Diagnostic Test (prototype)
-{ 0x74517C71, 0x0000, 1 }, // Pac-Man Collection! (PAL)
-{ 0x75FC124F, 0x0000, 0 }, // Xevious (NTSC)
-{ 0x7873B949, 0x0001, 0 }, // Beef Drop (NTSC, added POKEY Chip)
-{ 0x7A628295, 0x0000, 1 }, // One On One (PAL)
-{ 0x7C211612, 0x0003, 1 }, // Commando (PAL)
-{ 0x7CA6D521, 0x0002, 1 }, // Midnight Mutants (PAL)
-{ 0x7D9370FB, 0x0000, 0 }, // One On One (NTSC)
-{ 0x8021A13B, 0x0000, 0 }, // Mario Bros. (NTSC)
-{ 0x80AC3695, 0x0000, 1 }, // Moon Cresta (PAL)
-{ 0x8421033A, 0x0000, 1 }, // Ms. Pac-Man (PAL)
-{ 0x8560A801, 0x0000, 0 }, // Hangly-Man (NTSC)
-{ 0x8678F1C0, 0x0000, 1 }, // Star Wars 7800 (PAL, hack)
-{ 0x8981B531, 0x0006, 0 }, // Winter Games (NTSC)
-{ 0x8A6C1F15, 0x0002, 0 }, // Ikari Warriors (NTSC)
-{ 0x8B06BB4B, 0x000A, 0 }, // Donkey Kong (NTSC, demo, XM enhanced, V1.2)
-{ 0x8F167BA9, 0x0000, 1 }, // Super Skateboardin' (PAL)
-{ 0x90D7AAD3, 0x0000, 1 }, // Space Invader (PAL)
-{ 0x9207ED3B, 0x0006, 1 }, // Jinks (PAL)
-{ 0x930B30DF, 0x0002, 0 }, // Water Ski (NTSC)
-{ 0x95DC7E96, 0x0002, 1 }, // Planet Smashers (PAL)
-{ 0x994AF6E0, 0x0006, 1 }, // Impossible Mission (PAL)
-{ 0x9A74FBF2, 0x0080, 0 }, // Rescue on Fractalus (NTSC, prototype)
-{ 0x9B3BE616, 0x0000, 1 }, // Joust (PAL)
-{ 0x9BE408D3, 0x0000, 0 }, // High Score Cartridge
-{ 0x9BE408D3, 0x0000, 0 }, // XM Expansion Module
-{ 0x9C3086EB, 0x0000, 0 }, // Space Invader (NTSC)
-{ 0x9D3622B5, 0x0000, 0 }, // Xevious (NTSC, prototype)
-{ 0x9F6C0600, 0x000A, 1 }, // Donkey Kong (PAL, demo, XM enhanced, V1.2)
-{ 0x9FA0FBDA, 0x0000, 0 }, // GATO (NTSC, prototype, 19870623)
-{ 0xA1DC0899, 0x0000, 0 }, // Desert Falcon (NTSC)
-{ 0xA1EAA7C1, 0x0000, 0 }, // 7800 Pro System Diagnostic Test (v1.0)
-{ 0xA4265D4B, 0x0002, 1 }, // Basketbrawl (PAL)
-{ 0xA44DF354, 0x0002, 0 }, // Fatal Run (NTSC)
-{ 0xA4C4808B, 0x0001, 0 }, // Ballblazer (NTSC)
-{ 0xA5E75537, 0x0002, 0 }, // Pit Fighter (prototype)
-{ 0xA85FB962, 0x0000, 0 }, // Pole Position II (NTSC)
-{ 0xAAE12695, 0x0002, 0 }, // Touchdown Football
-{ 0xAB65A41D, 0x0000, 0 }, // Rip-Off (NTSC)
-{ 0xAB72EA89, 0x0000, 1 }, // Asteroids Deluxe (PAL)
-{ 0xABA91829, 0x0002, 0 }, // Mat Mania Challenge (NTSC)
-{ 0xAFF85565, 0x0001, 1 }, // Ballblazer (PAL)
-{ 0xB01205BF, 0x0000, 1 }, // Tomcat - The F-14 Fighter Simulator (PAL)
-{ 0xB05CF8D2, 0x0000, 0 }, // GATO (NTSC, prototype, 19870523)
-{ 0xB1508030, 0x0002, 0 }, // RealSports Baseball (NTSC)
-{ 0xB154C59A, 0x0000, 0 }, // Xevious (NTSC, prototype)
-{ 0xB1C8D47D, 0x0000, 1 }, // Rip-Off (PAL)
-{ 0xB4557DD7, 0x0000, 0 }, // Ms. Pac-Attack (NTSC)
-{ 0xBA6D7560, 0x0000, 0 }, // Pole Position II (prototype)
-{ 0xBC23C57B, 0x0000, 0 }, // Title Match Pro Wrestling (NTSC)
-{ 0xC1531FC4, 0x0000, 1 }, // Kung-Fu Master (PAL)
-{ 0xC64549EC, 0x0000, 1 }, // Food Fight (PAL)
-{ 0xC784DBAC, 0x0000, 1 }, // Donkey Kong Jr. (PAL)
-{ 0xC8849D36, 0x000A, 0 }, // Alien Brigade (NTSC)
-{ 0xC8B9D7B5, 0x0002, 0 }, // Basketbrawl (NTSC)
-{ 0xC93A563E, 0x0002, 1 }, // Dark Chambers (PAL)
-{ 0xCB22305D, 0x0000, 0 }, // Robotron: 2084 (NTSC)
-{ 0xCB48E8DC, 0x0002, 0 }, // Ninja Golf (NTSC)
-{ 0xCB621CDC, 0x0002, 1 }, // Ikari Warriors (PAL)
-{ 0xCCDC2DBF, 0x0000, 0 }, // Wasp!
-{ 0xCD1A98C5, 0x0003, 0 }, // Commando (NTSC)
-{ 0xCF0E44F1, 0x0002, 1 }, // Xenophobe (PAL)
-{ 0xCF21D9AC, 0x0002, 0 }, // Mean 18 (NTSC)
-{ 0xCF648E88, 0x0006, 0 }, // Winter Games (NTSC, older?)
-{ 0xCF6F4A6C, 0x0000, 0 }, // Hat Trick (NTSC)
-{ 0xD18640F0, 0x0000, 0 }, // Astro Fighter (NTSC)
-{ 0xD2876EE2, 0x0100, 0 }, // Rampage (NTSC)
-{ 0xD2EA5686, 0x000A, 0 }, // Crossbow (NTSC)
-{ 0xD362712E, 0x000A, 1 }, // Donkey Kong (PAL, demo, XM enhanced, older)
-{ 0xD44622B3, 0x0040, 0 }, // Bentley Bear's Crystal Quest (NTSC)
-{ 0xD5AC738B, 0x0000, 1 }, // Xevious (PAL)
-{ 0xD5D08D7E, 0x0000, 0 }, // Pac-Man (NTSC)
-{ 0xD751C7A6, 0x0000, 1 }, // Pole Position II (PAL)
-{ 0xDB91B181, 0x0002, 0 }, // Tank Command (NTSC)
-{ 0xDFB93F40, 0x0000, 0 }, // Asteroids (NTSC)
-{ 0xE2DC056E, 0x0000, 0 }, // Pac-Man Plus (NTSC)
-{ 0xE42FC700, 0x0000, 0 }, // Ms. Pac-Man (NTSC)
-{ 0xE51EB3BC, 0x0000, 0 }, // GATO (NTSC, prototype, 19870424)
-{ 0xE5D714B0, 0x0200, 1 }, // F-18 Hornet (PAL)
-{ 0xE645FD1F, 0x0002, 0 }, // Crack'ed (NTSC)
-{ 0xE64A5CDE, 0x0000, 0 }, // Food Fight (NTSC)
-{ 0xE8C2A662, 0x0002, 0 }, // Rampart (prototype)
-{ 0xE920A2DC, 0x0000, 1 }, // Super Pac-Man (PAL)
-{ 0xE93D8894, 0x000A, 1 }, // Crossbow (PAL)
-{ 0xEA1F5502, 0x0000, 0 }, // Food Fight (NTSC, prototype)
-{ 0xEA240BF3, 0x0000, 1 }, // Meteor Shower (PAL)
-{ 0xEA42FF6E, 0x0000, 0 }, // Scramble (NTSC)
-{ 0xED0A587D, 0x0002, 0 }, // Barnyard Blaster (NTSC)
-{ 0xEF2D2560, 0x0000, 0 }, // Space Duel (NTSC)
-{ 0xEFAB7077, 0x0000, 1 }, // Dig Dug (PAL)
-{ 0xEFAD3D9D, 0x0000, 1 }, // Mario Bros. (PAL)
-{ 0xF20773D5, 0x0100, 0 }, // Double Dragon (NTSC)
-{ 0xF26621E3, 0x0002, 0 }, // Klax (NTSC, prototype)
-{ 0xF33D4DFA, 0x0000, 0 }, // Pete Rose Baseball (NTSC)
-{ 0xFD503BD4, 0x000A, 0 }, // Donkey Kong (PAL/NTSC, demo, XM enhanced, older, for CC2 board)
-{ 0xFEC21472, 0x0000, 0 }, // Karateka (NTSC)
-{ 0xFF6DD806, 0x0000, 0 }, // Astro Blaster (NTSC)
-{ 0xFF7A4C60, 0x000A, 0 }, // Missing In Action (prototype)
+{ 0x0198AED4, 0x0000, 0 },
+{ 0x020EFE25, 0x0000, 0 },
+{ 0x02764A86, 0x0002, 1 },
+{ 0x057D9C3C, 0x0000, 1 },
+{ 0x05A2B94C, 0x0002, 0 },
+{ 0x065E063F, 0x0000, 0 },
+{ 0x065F3873, 0x0002, 1 },
+{ 0x0818D8CD, 0x0006, 0 },
+{ 0x08EB2B5A, 0x0000, 0 },
+{ 0x0A43D1C5, 0x0000, 1 },
+{ 0x0E6A8443, 0x0000, 1 },
+{ 0x0F2F66F8, 0x0000, 0 },
+{ 0x0F87FD7B, 0x0006, 1 },
+{ 0x12EFEB07, 0x0000, 1 },
+{ 0x13B68650, 0x0000, 0 },
+{ 0x15DE2327, 0x0000, 0 },
+{ 0x16B54D5B, 0x0000, 1 },
+{ 0x177FC850, 0x0002, 1 },
+{ 0x187EC84E, 0x0002, 0 },
+{ 0x1A0A3EB3, 0x0000, 0 },
+{ 0x1A6B1E88, 0x0000, 0 },
+{ 0x1B3DD167, 0x0000, 0 },
+{ 0x1C5A1082, 0x0000, 0 },
+{ 0x1E219482, 0x0002, 0 },
+{ 0x1E85A87F, 0x0000, 0 },
+{ 0x20C5DB80, 0x0002, 1 },
+{ 0x224B93D4, 0x0001, 0 },
+{ 0x297899BB, 0x0000, 0 },
+{ 0x2A0A93BE, 0x0002, 1 },
+{ 0x2B5382B7, 0x0002, 1 },
+{ 0x2C430BCE, 0x0000, 0 },
+{ 0x2C67FEA7, 0x000A, 0 },
+{ 0x2F211F7F, 0x0006, 0 },
+{ 0x2FDDAD78, 0x0002, 0 },
+{ 0x30D641FF, 0x0000, 0 },
+{ 0x3124B41C, 0x0000, 0 },
+{ 0x33991EE8, 0x0000, 1 },
+{ 0x33F8A8F6, 0x0000, 1 },
+{ 0x366777F1, 0x0002, 0 },
+{ 0x3796705F, 0x0000, 0 },
+{ 0x38BB45BA, 0x0002, 1 },
+{ 0x39296DA2, 0x0000, 0 },
+{ 0x3A935531, 0x0000, 0 },
+{ 0x3B1F2F47, 0x0006, 0 },
+{ 0x3CEC4BE8, 0x0002, 1 },
+{ 0x3FBE74CE, 0x0001, 0 },
+{ 0x40B629A1, 0x0000, 0 },
+{ 0x415A28AD, 0x0000, 0 },
+{ 0x419BFF61, 0x0000, 0 },
+{ 0x4407BA04, 0x0006, 0 },
+{ 0x46DD9662, 0x0002, 1 },
+{ 0x47340DF9, 0x0002, 1 },
+{ 0x47D02BB1, 0x0000, 0 },
+{ 0x4A8F2171, 0x0002, 0 },
+{ 0x4BAEAC35, 0x0000, 0 },
+{ 0x4D634BF5, 0x0100, 1 },
+{ 0x4E3B9E64, 0x0002, 0 },
+{ 0x5049E4BE, 0x0000, 0 },
+{ 0x50CB13F3, 0x0000, 0 },
+{ 0x50FD19CB, 0x0002, 1 },
+{ 0x513CB9EE, 0x0000, 0 },
+{ 0x53E277F6, 0x0000, 0 },
+{ 0x547B7906, 0x0000, 0 },
+{ 0x553EA894, 0x0000, 0 },
+{ 0x56239D62, 0x0000, 0 },
+{ 0x5637C44A, 0x0000, 1 },
+{ 0x56AC5864, 0x0000, 1 },
+{ 0x5990A9F8, 0x0000, 1 },
+{ 0x5CC8C34F, 0x0002, 0 },
+{ 0x5FD9A141, 0x0002, 0 },
+{ 0x63D1C7C1, 0x0200, 0 },
+{ 0x64D9C4BE, 0x0002, 1 },
+{ 0x6510B674, 0x000A, 1 },
+{ 0x65AE616E, 0x0006, 0 },
+{ 0x65C6DF3F, 0x0006, 0 },
+{ 0x67C8AF57, 0x0000, 0 },
+{ 0x67EBF1ED, 0x0000, 0 },
+{ 0x68D48FDC, 0x0000, 1 },
+{ 0x6A19F0FE, 0x000A, 1 },
+{ 0x6B27EA2C, 0x0000, 1 },
+{ 0x6C8D9E68, 0x0002, 1 },
+{ 0x6E170055, 0x000A, 0 },
+{ 0x715E1A2F, 0x0000, 0 },
+{ 0x71846500, 0x0000, 0 },
+{ 0x720EBC74, 0x0002, 0 },
+{ 0x729DD769, 0x0000, 0 },
+{ 0x74517C71, 0x0000, 1 },
+{ 0x75FC124F, 0x0000, 0 },
+{ 0x7873B949, 0x0001, 0 },
+{ 0x7A628295, 0x0000, 1 },
+{ 0x7C211612, 0x0003, 1 },
+{ 0x7CA6D521, 0x0002, 1 },
+{ 0x7D9370FB, 0x0000, 0 },
+{ 0x8021A13B, 0x0000, 0 },
+{ 0x80AC3695, 0x0000, 1 },
+{ 0x8421033A, 0x0000, 1 },
+{ 0x8560A801, 0x0000, 0 },
+{ 0x8678F1C0, 0x0000, 1 },
+{ 0x8981B531, 0x0006, 0 },
+{ 0x8A6C1F15, 0x0002, 0 },
+{ 0x8B06BB4B, 0x000A, 0 },
+{ 0x8F167BA9, 0x0000, 1 },
+{ 0x90D7AAD3, 0x0000, 1 },
+{ 0x9207ED3B, 0x0006, 1 },
+{ 0x930B30DF, 0x0002, 0 },
+{ 0x95DC7E96, 0x0002, 1 },
+{ 0x994AF6E0, 0x0006, 1 },
+{ 0x9A74FBF2, 0x0080, 0 },
+{ 0x9B3BE616, 0x0000, 1 },
+{ 0x9BE408D3, 0x0000, 0 },
+{ 0x9C3086EB, 0x0000, 0 },
+{ 0x9D3622B5, 0x0000, 0 },
+{ 0x9F6C0600, 0x000A, 1 },
+{ 0x9FA0FBDA, 0x0000, 0 },
+{ 0xA1DC0899, 0x0000, 0 },
+{ 0xA1EAA7C1, 0x0000, 0 },
+{ 0xA4265D4B, 0x0002, 1 },
+{ 0xA44DF354, 0x0002, 0 },
+{ 0xA4C4808B, 0x0001, 0 },
+{ 0xA5E75537, 0x0002, 0 },
+{ 0xA85FB962, 0x0000, 0 },
+{ 0xAAE12695, 0x0002, 0 },
+{ 0xAB65A41D, 0x0000, 0 },
+{ 0xAB72EA89, 0x0000, 1 },
+{ 0xABA91829, 0x0002, 0 },
+{ 0xAFF85565, 0x0001, 1 },
+{ 0xB01205BF, 0x0000, 1 },
+{ 0xB05CF8D2, 0x0000, 0 },
+{ 0xB1508030, 0x0002, 0 },
+{ 0xB154C59A, 0x0000, 0 },
+{ 0xB1C8D47D, 0x0000, 1 },
+{ 0xB4557DD7, 0x0000, 0 },
+{ 0xBA6D7560, 0x0000, 0 },
+{ 0xBC23C57B, 0x0000, 0 },
+{ 0xC1531FC4, 0x0000, 1 },
+{ 0xC64549EC, 0x0000, 1 },
+{ 0xC784DBAC, 0x0000, 1 },
+{ 0xC8849D36, 0x000A, 0 },
+{ 0xC8B9D7B5, 0x0002, 0 },
+{ 0xC93A563E, 0x0002, 1 },
+{ 0xCB22305D, 0x0000, 0 },
+{ 0xCB48E8DC, 0x0002, 0 },
+{ 0xCB621CDC, 0x0002, 1 },
+{ 0xCCDC2DBF, 0x0000, 0 },
+{ 0xCD1A98C5, 0x0003, 0 },
+{ 0xCF0E44F1, 0x0002, 1 },
+{ 0xCF21D9AC, 0x0002, 0 },
+{ 0xCF648E88, 0x0006, 0 },
+{ 0xCF6F4A6C, 0x0000, 0 },
+{ 0xD18640F0, 0x0000, 0 },
+{ 0xD2876EE2, 0x0100, 0 },
+{ 0xD2EA5686, 0x000A, 0 },
+{ 0xD362712E, 0x000A, 1 },
+{ 0xD44622B3, 0x0040, 0 },
+{ 0xD5AC738B, 0x0000, 1 },
+{ 0xD5D08D7E, 0x0000, 0 },
+{ 0xD751C7A6, 0x0000, 1 },
+{ 0xDB91B181, 0x0002, 0 },
+{ 0xDFB93F40, 0x0000, 0 },
+{ 0xE2DC056E, 0x0000, 0 },
+{ 0xE42FC700, 0x0000, 0 },
+{ 0xE51EB3BC, 0x0000, 0 },
+{ 0xE5D714B0, 0x0200, 1 },
+{ 0xE645FD1F, 0x0002, 0 },
+{ 0xE64A5CDE, 0x0000, 0 },
+{ 0xE8C2A662, 0x0002, 0 },
+{ 0xE920A2DC, 0x0000, 1 },
+{ 0xE93D8894, 0x000A, 1 },
+{ 0xEA1F5502, 0x0000, 0 },
+{ 0xEA240BF3, 0x0000, 1 },
+{ 0xEA42FF6E, 0x0000, 0 },
+{ 0xED0A587D, 0x0002, 0 },
+{ 0xEF2D2560, 0x0000, 0 },
+{ 0xEFAB7077, 0x0000, 1 },
+{ 0xEFAD3D9D, 0x0000, 1 },
+{ 0xF20773D5, 0x0100, 0 },
+{ 0xF26621E3, 0x0002, 0 },
+{ 0xF33D4DFA, 0x0000, 0 },
+{ 0xFD503BD4, 0x000A, 0 },
+{ 0xFEC21472, 0x0000, 0 },
+{ 0xFF6DD806, 0x0000, 0 },
+{ 0xFF7A4C60, 0x000A, 0 },

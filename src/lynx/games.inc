@@ -1,106 +1,162 @@
-// Made by tools/lynxgames.py from the game facts in Gearlynx's database: CRC-32, bank 0 and
-// bank 1 page sizes (0 for the size's own), flags (1 rotate none, 2 left, 4 right, 8 180,
-// 16 AUDIN banking, 32-512 EEPROM 93C46-93C86, 1024 8-bit EEPROM)
-{ 0x9D09BC4C, 0, 0, 0x020 }, // 8-Bit Slicks (World) (Aftermarket) (Unl)
-{ 0x427D0E97, 0, 0, 0x020 }, // A Bug's Trip Redux (World) (Aftermarket) (Unl)
-{ 0x540E9BB7, 0, 0, 0x000 }, // Alien vs Predator (USA) (Proto) (1993-12-17)
-{ 0x95A1EA09, 1024, 0, 0x030 }, // Alpine Games (World) (Aftermarket) (Unl)
-{ 0x6BE0E860, 1024, 0, 0x030 }, // Alpine Games (World) (Aftermarket) (Unl)
-{ 0xF6FB48FB, 0, 0, 0x000 }, // A.P.B. (USA, Europe)
-{ 0x0483CD2A, 0, 0, 0x000 }, // Awesome Golf (USA, Europe)
-{ 0x3943C116, 0, 0, 0x000 }, // Baseball Heroes (USA, Europe)
-{ 0x4161BB4A, 0, 0, 0x000 }, // Basketbrawl (USA, Europe)
-{ 0x277F82C2, 0, 0, 0x000 }, // Batman Returns (USA, Europe)
-{ 0x779FAECE, 0, 0, 0x000 }, // Battle Wheels (USA, Europe)
-{ 0x30FEE726, 0, 0, 0x000 }, // Battlezone 2000 (USA, Europe)
-{ 0x143A313E, 0, 0, 0x000 }, // Bill & Ted's Excellent Adventure (USA, Europe)
-{ 0x3CD75DF3, 0, 0, 0x000 }, // Block Out (USA, Europe)
-{ 0xDAF587B1, 0, 0, 0x000 }, // Blue Lightning (USA, Europe)
-{ 0xBFE36525, 0, 0, 0x000 }, // Blue Lightning (USA, Europe) (Demo)
-{ 0x333DAECE, 0, 0, 0x000 }, // Bubble Trouble (USA, Europe)
-{ 0xA08F0B59, 0, 0, 0x000 }, // California Games (USA, Europe)
-{ 0x97501709, 0, 0, 0x002 }, // Centipede (USA) (Proto)
-{ 0x19C5A7A5, 0, 0, 0x000 }, // Checkered Flag (USA, Europe)
-{ 0x6A5F53ED, 0, 0, 0x000 }, // Chip's Challenge (USA, Europe)
-{ 0xAEC474C8, 0, 0, 0x000 }, // Crystal Mines II (USA, Europe)
-{ 0xF5319EB4, 0, 0, 0x000 }, // CYA Test (Demo)
-{ 0x99729395, 0, 0, 0x000 }, // Daemonsgate (USA) (Proto)
-{ 0xB9AC1FE5, 0, 0, 0x000 }, // Desert Strike - Return to the Gulf (USA, Europe)
-{ 0x50386CFA, 0, 0, 0x000 }, // Dinolympics (USA, Europe)
-{ 0xD565FBB7, 0, 0, 0x000 }, // Dirty Larry - Renegade Cop (USA, Europe)
-{ 0xFBFC0F05, 0, 0, 0x000 }, // Double Dragon (USA, Europe)
-{ 0x33BB74C7, 0, 0, 0x000 }, // Dracula the Undead (USA, Europe)
-{ 0xBD97116B, 0, 0, 0x000 }, // Electrocop (USA, Europe)
-{ 0xF83397F9, 0, 0, 0x000 }, // European Soccer Challenge (USA, Europe)
-{ 0x6BCEAA9C, 0, 0, 0x000 }, // Eye of the Beholder (USA) (Proto)
-{ 0xAE8C70F0, 0, 0, 0x000 }, // Eye of the Beholder (USA) (Proto)
-{ 0xF1B307CB, 0, 0, 0x000 }, // Eye of the Beholder (USA)
-{ 0x9034EE27, 0, 0, 0x000 }, // Fat Bobby (USA, Europe)
-{ 0x7E4B5945, 0, 0, 0x000 }, // Fidelity Ultimate Chess Challenge, The (USA, Europe)
-{ 0x494CC568, 0, 0, 0x000 }, // Gates of Zendocon (USA, Europe)
-{ 0xAC564BAA, 0, 0, 0x004 }, // Gauntlet - The Third Encounter (1990) [o1]
-{ 0x7F0EC7AD, 0, 0, 0x004 }, // Gauntlet - The Third Encounter (USA, Europe)
-{ 0xDCD723E3, 512, 0, 0x004 }, // Gauntlet - The Third Encounter (USA, Europe) (Beta) (1990-06-04)
-{ 0xD20A85FC, 0, 0, 0x000 }, // Gordo 106 (USA, Europe)
-{ 0x6DF63834, 0, 0, 0x000 }, // Hard Drivin' (USA, Europe)
-{ 0xE8B45707, 0, 0, 0x000 }, // Hockey (USA, Europe)
-{ 0xE3041C6C, 0, 0, 0x000 }, // Hydra (USA, Europe)
-{ 0x5CF8BBF0, 0, 0, 0x000 }, // Ishido - The Way of Stones (USA, Europe)
-{ 0x2455B6CF, 0, 0, 0x000 }, // Jimmy Connors' Tennis (USA, Europe)
-{ 0x5DBA792A, 0, 0, 0x000 }, // Joust (USA, Europe)
-{ 0xA53649F1, 0, 0, 0x004 }, // Klax (USA, Europe)
-{ 0x4D5D94F4, 0, 0, 0x004 }, // Klax (USA, Europe) (Beta)
-{ 0xBED5BA2B, 0, 0, 0x000 }, // Krazy Ace - Miniature Golf (USA, Europe)
-{ 0xCD1BD405, 0, 0, 0x000 }, // Kung Food (USA, Europe)
-{ 0x39B9B8CC, 0, 0, 0x000 }, // Lemmings (USA, Europe)
-{ 0x0271B6E9, 0, 0, 0x002 }, // Lexis (USA)
-{ 0xB1C25EF1, 0, 0, 0x000 }, // Loopz (USA) (Proto)
-{ 0x1091A268, 0, 0, 0x000 }, // Lynx Casino (USA, Europe)
-{ 0x28ADA019, 0, 0, 0x000 }, // Lynx II Production Test Program (USA) (v0.02) (Proto)
-{ 0xABA6DA3D, 0, 0, 0x000 }, // Malibu Bikini Volleyball (USA, Europe)
-{ 0xC3FA0D4D, 0, 0, 0x000 }, // Marlboro Go! (Europe) (Proto)
-{ 0xCA7CF30B, 0, 0, 0x020 }, // MegaPak 1 (World) (Aftermarket) (Unl)
-{ 0x7DE3783A, 0, 0, 0x000 }, // Ms. Pac-Man (USA, Europe)
-{ 0x006FD398, 0, 0, 0x002 }, // NFL Football (USA, Europe)
-{ 0xF3E3F811, 0, 0, 0x000 }, // Ninja Gaiden III - The Ancient Ship of Doom (USA, Europe)
-{ 0x22D47D51, 0, 0, 0x000 }, // Ninja Gaiden (USA, Europe)
-{ 0xAA50DD22, 0, 0, 0x000 }, // Pac-Land (USA, Europe)
-{ 0x4CDFBD57, 0, 0, 0x000 }, // Paperboy (USA, Europe)
-{ 0x14D38CA7, 0, 0, 0x000 }, // Pinball Jam (USA, Europe)
-{ 0x2393135F, 0, 0, 0x000 }, // Pit-Fighter (USA, Europe)
-{ 0xBB27E6F0, 1024, 0, 0x000 }, // Ponx (World) (Aftermarket) (Unl)
-{ 0x99C42034, 0, 0, 0x000 }, // Power Factor (USA, Europe)
-{ 0xB9881423, 0, 0, 0x000 }, // QIX (USA, Europe)
-{ 0xBCD10C3A, 0, 0, 0x002 }, // Raiden (USA) (v3.0) (Beta)
-{ 0x689F31A4, 0, 0, 0x002 }, // Raiden (World) (Aftermarket) (Unl)
-{ 0xB10B7C8E, 0, 0, 0x000 }, // Rampage (USA, Europe)
-{ 0x139F301D, 0, 0, 0x000 }, // Rampart (USA, Europe)
-{ 0x6867E80C, 0, 0, 0x000 }, // RoadBlasters (USA, Europe)
-{ 0x69959A3B, 0, 0, 0x000 }, // Road Riot 4WD (USA) (Proto 3)
-{ 0xD1DFF2B2, 0, 0, 0x000 }, // Robo-Squash (USA, Europe)
-{ 0x7A6049B5, 0, 0, 0x000 }, // Robotron 2084 (USA, Europe)
-{ 0x67E5BDBA, 0, 0, 0x000 }, // Rygar (USA, Europe)
-{ 0xBE166F3B, 0, 0, 0x000 }, // Scrapyard Dog (USA, Europe)
-{ 0xEB78BAA3, 0, 0, 0x000 }, // Shadow of the Beast (USA, Europe)
-{ 0x192BCD04, 0, 0, 0x000 }, // Shanghai (USA, Europe)
-{ 0xB8879506, 0, 0, 0x020 }, // Sky Raider Redux (World) (Aftermarket) (Unl)
-{ 0x5B2308ED, 0, 0, 0x000 }, // Steel Talons (USA, Europe)
-{ 0x8595C40B, 0, 0, 0x000 }, // S.T.U.N. Runner (USA, Europe)
-{ 0x2DA7E2A8, 0, 0, 0x000 }, // Super Asteroids, Missile Command (USA, Europe)
-{ 0x690CAEB0, 0, 0, 0x000 }, // Super Off-Road (USA, Europe)
-{ 0xDFA61571, 0, 0, 0x000 }, // Super Skweek (USA, Europe)
-{ 0x13657705, 0, 0, 0x000 }, // Switchblade II (USA, Europe)
-{ 0xAE267E29, 0, 0, 0x000 }, // Todd's Adventures in Slime World (USA, Europe)
-{ 0x156A4A4C, 0, 0, 0x000 }, // Toki (USA, Europe)
-{ 0x0590A9E3, 0, 0, 0x000 }, // Tournament Cyberball (USA, Europe)
-{ 0xA4B924D6, 0, 0, 0x000 }, // Turbo Sub (USA, Europe)
-{ 0xB2FA93D3, 0, 0, 0x020 }, // Unnamed (World) (Aftermarket) (Unl)
-{ 0x8D56828B, 0, 0, 0x000 }, // Viking Child (USA, Europe)
-{ 0x50B0575A, 0, 0, 0x020 }, // Vikings Saga - Protect The Love (World) (Aftermarket) (Unl)
-{ 0x18B006A9, 0, 0, 0x020 }, // Vikings Saga - Save The Love (World) (Aftermarket) (Unl)
-{ 0xB946BA49, 0, 0, 0x000 }, // Warbirds (USA, Europe)
-{ 0x91233794, 0, 0, 0x000 }, // World Class Soccer (USA, Europe)
-{ 0x7F8B5EFA, 0, 0, 0x020 }, // Wyvern Tales (World) (Aftermarket) (Unl)
-{ 0x9BED736D, 0, 0, 0x000 }, // Xenophobe (USA, Europe)
-{ 0x89E2A595, 0, 0, 0x000 }, // Xybots (USA, Europe)
-{ 0xCB27199D, 0, 0, 0x000 }, // Zarlor Mercenary (USA, Europe)
+// Made by tools/lynxgames.py from MAME's software list (hash/lynx.xml), the LNX headers of dumps
+// and rotations seen on screen: the cartridges whose facts differ from what an image without a
+// header gets, by the CRC-32 of the ROM without its header. Each: the CRC, bank 0's and bank 1's
+// page sizes (0 for the size's own), flags (2 rotated left, 4 right, 16 AUDIN banking, 32-512
+// EEPROM 93C46-93C86, 1024 8-bit EEPROM).
+{ 0x006FD398, 0, 0, 0x002 },
+{ 0x01A2A2DB, 1024, 0, 0x000 },
+{ 0x0271B6E9, 0, 0, 0x002 },
+{ 0x02A7C593, 2048, 0, 0x000 },
+{ 0x031DAF51, 2048, 0, 0x000 },
+{ 0x03CE1E1E, 1024, 1024, 0x000 },
+{ 0x041D6788, 1024, 0, 0x000 },
+{ 0x0A866CAC, 1024, 0, 0x000 },
+{ 0x0ABC973F, 1024, 0, 0x000 },
+{ 0x0B41369C, 1024, 0, 0x000 },
+{ 0x0B737767, 0, 0, 0x020 },
+{ 0x0C771473, 512, 0, 0x000 },
+{ 0x0FA40782, 0, 0, 0x020 },
+{ 0x10F8DFDA, 1024, 0, 0x000 },
+{ 0x132924CE, 2048, 2048, 0x000 },
+{ 0x13E809CB, 0, 1024, 0x000 },
+{ 0x15F0ED25, 2048, 2048, 0x000 },
+{ 0x18535339, 2048, 0, 0x000 },
+{ 0x18B006A9, 0, 2048, 0x000 },
+{ 0x1A6995F0, 2048, 0, 0x000 },
+{ 0x1A7B9379, 1024, 0, 0x000 },
+{ 0x1E954196, 1024, 1024, 0x000 },
+{ 0x1FE4D98C, 0, 0, 0x020 },
+{ 0x222749BF, 1024, 0, 0x000 },
+{ 0x24872C11, 0, 0, 0x020 },
+{ 0x25ADD72D, 0, 0, 0x004 },
+{ 0x27DCAB7B, 1024, 0, 0x000 },
+{ 0x28CAA192, 0, 1024, 0x000 },
+{ 0x28E88F8B, 1024, 0, 0x000 },
+{ 0x29F8806D, 2048, 0, 0x000 },
+{ 0x3047F862, 0, 1024, 0x000 },
+{ 0x3134786B, 2048, 0, 0x000 },
+{ 0x31E6A372, 0, 1024, 0x000 },
+{ 0x350265B9, 0, 0, 0x020 },
+{ 0x351A8834, 0, 0, 0x020 },
+{ 0x3522455D, 1024, 0, 0x000 },
+{ 0x3529DCDA, 0, 0, 0x020 },
+{ 0x38A68136, 1024, 1024, 0x000 },
+{ 0x39F8B3BA, 2048, 0, 0x000 },
+{ 0x3AAD707D, 1024, 0, 0x000 },
+{ 0x3C4CD1D2, 0, 1024, 0x000 },
+{ 0x3CE3E7DC, 1024, 0, 0x020 },
+{ 0x3E97D05B, 1024, 0, 0x020 },
+{ 0x49F33B54, 0, 0, 0x020 },
+{ 0x4AB94CDA, 0, 1024, 0x000 },
+{ 0x4CAE1E98, 1024, 1024, 0x000 },
+{ 0x4D0A809E, 2048, 2048, 0x000 },
+{ 0x4D5D94F4, 0, 0, 0x004 },
+{ 0x4E311ADF, 1024, 1024, 0x000 },
+{ 0x4F2FA617, 0, 0, 0x020 },
+{ 0x50B0575A, 0, 2048, 0x000 },
+{ 0x5150A730, 1024, 0, 0x000 },
+{ 0x5209F108, 512, 0, 0x000 },
+{ 0x520CDCA3, 1024, 0, 0x000 },
+{ 0x529F68A6, 1024, 1024, 0x000 },
+{ 0x532CE92B, 0, 0, 0x020 },
+{ 0x5344CACC, 1024, 1024, 0x000 },
+{ 0x5430D7D3, 1024, 0, 0x000 },
+{ 0x554F5CBC, 0, 0, 0x020 },
+{ 0x57E8A578, 1024, 0, 0x000 },
+{ 0x5A14610A, 1024, 0, 0x000 },
+{ 0x5A68C843, 1024, 0, 0x000 },
+{ 0x5B2D1B6B, 0, 2048, 0x000 },
+{ 0x615BBCF1, 0, 1024, 0x000 },
+{ 0x63A533EF, 0, 1024, 0x000 },
+{ 0x63C0BAAF, 2048, 0, 0x000 },
+{ 0x66178262, 0, 0, 0x024 },
+{ 0x689F31A4, 0, 0, 0x002 },
+{ 0x6A0C7417, 0, 1024, 0x000 },
+{ 0x6B0C8676, 1024, 1024, 0x000 },
+{ 0x6F0DD4D6, 0, 0, 0x002 },
+{ 0x72881B3D, 0, 0, 0x024 },
+{ 0x732DFAAC, 1024, 0, 0x020 },
+{ 0x753C136A, 2048, 0, 0x000 },
+{ 0x76123083, 2048, 0, 0x000 },
+{ 0x777241A9, 1024, 1024, 0x000 },
+{ 0x78FC35FB, 512, 512, 0x000 },
+{ 0x7B81964C, 1024, 0, 0x000 },
+{ 0x7BB2DF12, 0, 1024, 0x000 },
+{ 0x7D434557, 1024, 1024, 0x000 },
+{ 0x7F0EC7AD, 0, 0, 0x004 },
+{ 0x7FF033CE, 0, 1024, 0x000 },
+{ 0x83CFB388, 1024, 0, 0x000 },
+{ 0x855A45B3, 1024, 0, 0x000 },
+{ 0x85F280F9, 1024, 0, 0x000 },
+{ 0x885D30E3, 2048, 0, 0x000 },
+{ 0x8985A544, 0, 0, 0x020 },
+{ 0x8AF5CBB2, 1024, 0, 0x000 },
+{ 0x8BD46B16, 2048, 0, 0x000 },
+{ 0x8C6A089A, 0, 0, 0x002 },
+{ 0x912E9DEC, 1024, 0, 0x000 },
+{ 0x931ECD03, 1024, 1024, 0x022 },
+{ 0x944D5D02, 1024, 0, 0x000 },
+{ 0x95A1EA09, 1024, 0, 0x010 },
+{ 0x96861002, 0, 1024, 0x000 },
+{ 0x9721981B, 1024, 0, 0x000 },
+{ 0x97501709, 0, 0, 0x002 },
+{ 0x97F60F08, 1024, 0, 0x000 },
+{ 0x9A646F51, 0, 0, 0x020 },
+{ 0x9A661E5B, 0, 0, 0x020 },
+{ 0x9B60CDED, 1024, 0, 0x000 },
+{ 0x9BF71B1A, 0, 0, 0x020 },
+{ 0x9D09BC4C, 0, 2048, 0x000 },
+{ 0xA3281FFB, 1024, 0, 0x000 },
+{ 0xA47C3BC4, 512, 0, 0x000 },
+{ 0xA51B4FEA, 1024, 0, 0x000 },
+{ 0xA53649F1, 0, 0, 0x004 },
+{ 0xA9574FD9, 1024, 1024, 0x000 },
+{ 0xA9AB9619, 1024, 0, 0x000 },
+{ 0xAB0CE20A, 1024, 1024, 0x000 },
+{ 0xAC5FCEC2, 0, 0, 0x020 },
+{ 0xAD74295A, 1024, 0, 0x000 },
+{ 0xB0605319, 0, 1024, 0x000 },
+{ 0xB4CAE15D, 1024, 0, 0x000 },
+{ 0xBA7C17B6, 1024, 0, 0x000 },
+{ 0xBB27E6F0, 1024, 0, 0x000 },
+{ 0xBC1A9A47, 1024, 0, 0x000 },
+{ 0xBCD10C3A, 0, 0, 0x002 },
+{ 0xC01DCAFE, 0, 0, 0x420 },
+{ 0xC1059CFC, 0, 0, 0x020 },
+{ 0xC1311E92, 1024, 0, 0x000 },
+{ 0xC1A49B20, 2048, 2048, 0x000 },
+{ 0xC31271B0, 1024, 0, 0x020 },
+{ 0xC395C54E, 2048, 0, 0x000 },
+{ 0xC651DE0F, 1024, 1024, 0x000 },
+{ 0xC993F117, 1024, 0, 0x000 },
+{ 0xCA7CF30B, 0, 0, 0x020 },
+{ 0xD0F92642, 1024, 0, 0x020 },
+{ 0xD314067F, 1024, 1024, 0x000 },
+{ 0xD50F35B0, 2048, 0, 0x000 },
+{ 0xD7F4E5CD, 2048, 0, 0x000 },
+{ 0xD826000F, 0, 0, 0x020 },
+{ 0xDA992C87, 0, 1024, 0x000 },
+{ 0xDC5CEF9A, 1024, 0, 0x000 },
+{ 0xDC8713EE, 0, 0, 0x020 },
+{ 0xDCD723E3, 0, 0, 0x004 },
+{ 0xE04266AF, 2048, 2048, 0x000 },
+{ 0xE0DD2A4F, 1024, 0, 0x000 },
+{ 0xE31E1B10, 1024, 1024, 0x000 },
+{ 0xE4E9AA50, 0, 0, 0x020 },
+{ 0xE77ED4AF, 1024, 1024, 0x000 },
+{ 0xECE7F567, 1024, 1024, 0x022 },
+{ 0xEDE3A0FC, 0, 2048, 0x000 },
+{ 0xEE45F289, 1024, 0, 0x020 },
+{ 0xEE7FD8E5, 1024, 0, 0x000 },
+{ 0xEEDB7F78, 1024, 0, 0x000 },
+{ 0xEF0E8E48, 1024, 0, 0x020 },
+{ 0xF0358A8E, 0, 0, 0x020 },
+{ 0xF0BA48A6, 1024, 0, 0x400 },
+{ 0xF1BEA4E7, 1024, 0, 0x000 },
+{ 0xF2F26C63, 0, 1024, 0x000 },
+{ 0xF57D70ED, 1024, 0, 0x000 },
+{ 0xF68B82C5, 0, 0, 0x020 },
+{ 0xF9D0D9A4, 1024, 1024, 0x000 },
+{ 0xFB297D54, 1024, 0, 0x000 },
+{ 0xFD4400B6, 1024, 0, 0x000 },
+{ 0xFEEE8121, 0, 1024, 0x000 },
