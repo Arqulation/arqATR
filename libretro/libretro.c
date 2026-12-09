@@ -16,7 +16,7 @@
 // is on the keyboard too.
 
 #ifndef ARQ_ATR_VERSION
-#define ARQ_ATR_VERSION "1.0"
+#define ARQ_ATR_VERSION "1.1"
 #endif
 
 static retro_environment_t environ_cb;
