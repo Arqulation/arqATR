@@ -332,8 +332,8 @@ static void rxShow(struct Lynx* l) {
 	}
 }
 
-// A byte in: a second waits behind the first if it came over the cable, or the first has been
-// there 800 µs; otherwise it takes the last one's place, an overrun
+// A byte in: a second waits behind the first if the other Lynx was sending while it came, or the
+// first has been there 800 µs; otherwise it takes the last one's place, an overrun
 static void rxPush(struct Lynx* l, uint8_t data, uint8_t flags, uint64_t now) {
 	bool room = !l->rxCount || (l->rxCount == 1 && (l->rxLinked || now - l->rxPushedAt >= 800 * 16));
 	if (!room) {
@@ -425,8 +425,8 @@ static void uartClock(struct Lynx* l) {
 		l->bitTicks = (uint32_t) (now - l->bitAt);
 	}
 	l->bitAt = now;
-	bool own = txLevel(l), level = own && peerLevel(l, now);
-	rxClock(l, level, own && !level, now);
+	bool own = txLevel(l), peer = peerLevel(l, now);
+	rxClock(l, own && peer, !peer, now);
 	if (!l->txActive) {
 		if (l->txHeld) {
 			if (l->txReadyWait && --l->txReadyWait) {
@@ -1869,8 +1869,14 @@ static void endFrame(struct Lynx* l) {
 }
 
 // Two Lynxes in step, a slice at a time: what the first sends reaches the second as it happens,
-// and what the second sends reaches the first a slice late at most
+// and what the second sends reaches the first a slice late at most. That stays under half a bit
+// on the wire, so the first never misses the start of a frame.
 enum { SLICE_TICKS = 512 };
+
+static uint64_t slice(const struct Lynx* l) {
+	uint32_t a = l->bitTicks, b = l->peer->bitTicks, bit = !a || (b && b < a) ? b : a;
+	return bit && bit < 2 * SLICE_TICKS ? bit / 2 : SLICE_TICKS;
+}
 
 static void run(void* console, const struct AtrInput* input) {
 	struct Lynx* l = console;
@@ -1885,7 +1891,7 @@ static void run(void* console, const struct AtrInput* input) {
 	peer->input = *input;
 	peer->input.port[0] = input->port[1];
 	while (!l->frameDone && l->ticks - l->frameStart < FRAME_LIMIT) {
-		runTo(l, l->ticks + SLICE_TICKS);
+		runTo(l, l->ticks + slice(l));
 		runTo(peer, l->ticks);
 	}
 	endFrame(l);
