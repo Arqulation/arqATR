@@ -765,7 +765,7 @@ static void advance(struct Ym2151* y) {
 			if (op->pms < 6) {
 				mod >>= 6 - op->pms;
 			} else {
-				mod <<= op->pms - 5;
+				mod *= 1 << (op->pms - 5);
 			}
 		}
 		if (mod) {

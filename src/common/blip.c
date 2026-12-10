@@ -172,7 +172,7 @@ int blipRead(struct Blip* b, int16_t* samples, int max) {
 			sum += in[i];
 			int32_t s = sum >> 15;
 			// A gentle high-pass takes out the chips' DC level
-			sum -= s << 6;
+			sum -= s * 64;
 			samples[i * 2 + channel] = s < -32768 ? -32768 : s > 32767 ? 32767 : s;
 		}
 		b->integrator[channel] = sum;
