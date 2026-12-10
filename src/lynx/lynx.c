@@ -734,9 +734,10 @@ struct Sprite {
 	uint8_t collision, hit;
 	bool collide, everOn;
 	// One row's work: pens decoded, packets, pixels made and how many landed, pixels XORed, and
-	// the collision groups touched
+	// the collision groups touched; clipped when the far edge stopped a 1-bit row with source left
 	unsigned pens, packets, made, drawn, xored;
 	uint8_t groups[WIDTH / 8];
+	bool clipped;
 };
 
 // One pixel of a sprite: what is drawn and what collides depends on the sprite's type and pen
@@ -852,6 +853,9 @@ static unsigned spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint
 				x += dx;
 			}
 			if ((dx > 0 && x >= WIDTH) || (dx < 0 && x < 0)) {
+				struct Bits rest = b;
+				unsigned next;
+				s->clipped = bpp == 1 && (count || (bits(l, &rest, literal ? 1 : 5, &next) && (literal || next)));
 				return (uint16_t) (b.address - from);
 			}
 		}
@@ -860,9 +864,11 @@ static unsigned spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint
 }
 
 // What drawing one row cost, in twentieths of a tick. Suzy is a pipeline: fetching (source and
-// screen bytes share the bus), decoding pens and making pixels overlap, and the slowest sets the
-// pace; collision, XOR and stretch and tilt come on top. A row off the top or bottom only walks
-// its pens if it's heading for the screen, and one that starts past the far edge stops at once.
+// screen bytes share the bus), decoding pens and packet headers and making pixels overlap, and the
+// slowest sets the pace; collision, XOR and stretch and tilt come on top. The last eight screen
+// bytes drain from the pixel FIFO while the next row starts, and a 1-bit row the far edge cuts
+// short skips its natural end. A row off the top or bottom only walks its pens if it's heading
+// for the screen, and one that starts past the far edge stops at once.
 static uint32_t rowTime(const struct Sprite* s, unsigned fetched, int y, int dy, int depth) {
 	if ((unsigned) y >= HEIGHT) {
 		return (y < 0) == (dy > 0) ? (72 + 2 * s->pens) * 20 : 20 * 20;
@@ -870,9 +876,14 @@ static uint32_t rowTime(const struct Sprite* s, unsigned fetched, int y, int dy,
 	if (!s->drawn && s->pens <= 1) {
 		return 46 * 20 + 10;
 	}
-	uint32_t bus = 50 * (fetched + (s->drawn + 1) / 2), decode = 39 * s->pens, make = 40 * s->made;
+	unsigned bytes = (s->drawn + 1) / 2;
+	uint32_t bus = 50 * fetched + 56 * (bytes > 8 ? bytes - 8 : 0);
+	uint32_t decode = 39 * s->pens + 60 * s->packets, make = 40 * s->made + 60 * s->packets;
 	uint32_t time = 72 * 20 + (bus > decode ? (bus > make ? bus : make) : (decode > make ? decode : make));
-	time += 60 * s->packets + 40 * ((s->xored + 1) / 2);
+	time += 40 * ((s->xored + 1) / 2);
+	if (s->clipped) {
+		time -= 5 * 20;
+	}
 	for (int g = 0; g < WIDTH / 8; g++) {
 		uint8_t c = s->groups[g];
 		time += c & COLL_BOTH || c == (COLL_WRITE | COLL_KEEP) ? 269 : c & COLL_KEEP ? 78 : c ? 85 : 0;
@@ -983,6 +994,7 @@ static void sprites(struct Lynx* l) {
 					x += dx;
 				}
 				s.pens = s.packets = s.made = s.drawn = s.xored = 0;
+				s.clipped = false;
 				memset(s.groups, 0, sizeof(s.groups));
 				unsigned fetched = spriteLine(l, &s, line + 1, line + offset, x, y, dx, bpp, literal,
 					size & 1 ? 0 : reg16(l, HSIZOFF));
