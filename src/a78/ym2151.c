@@ -4,6 +4,7 @@
 // Ported to C from MAME's ym2151.cpp as A7800 has it (Jarek Burczynski's YM2151 emulator), with
 // its timers counted in chip clocks.
 #include "ym2151.h"
+#include "common/state.h"
 
 #include <math.h>
 #include <string.h>
@@ -854,4 +855,55 @@ bool ym2151Run(struct Ym2151* y, uint32_t* clocks, int* sample) {
 	timers(y, step);
 	timerB(y, step);
 	return true;
+}
+
+void ym2151Loaded(struct Ym2151* y) {
+	// Each operator's indexes into the frequency, detune and envelope tables, as the registers can
+	// set them, and a level the envelope reaches
+	for (int i = 0; i < 32; i++) {
+		struct Ym2151Operator* op = &y->op[i];
+		op->dt1Index &= 0xE0;
+		if (op->dt2 != dt2Tab[1] && op->dt2 != dt2Tab[2] && op->dt2 != dt2Tab[3]) {
+			op->dt2 = 0;
+		}
+		STATE_WITHIN(op->kcIndex, 768, 768 + 96 * 64 + 63);
+		STATE_BELOW(op->kc, 128);
+		STATE_WITHIN(op->ks, 2, 5);
+		STATE_BELOW(op->ar, 95);
+		STATE_BELOW(op->d1r, 95);
+		STATE_BELOW(op->d2r, 95);
+		STATE_BELOW(op->rr, 95);
+		uint8_t* const shifts[] = { &op->egShAr, &op->egShD1r, &op->egShD2r, &op->egShRr };
+		uint8_t* const selects[] = { &op->egSelAr, &op->egSelD1r, &op->egSelD2r, &op->egSelRr };
+		for (int k = 0; k < 4; k++) {
+			STATE_BELOW(*shifts[k], 32);
+			STATE_BELOW(*selects[k], 18 * RATE_STEPS + 1);
+		}
+		STATE_WITHIN(op->volume, MIN_ATT_INDEX, MAX_ATT_INDEX);
+		STATE_BELOW(op->tl, ENV_LEN);
+		STATE_BELOW(op->d1l, ENV_LEN);
+		STATE_BELOW(op->state, EG_ATT + 1);
+		op->ams &= 3;
+		op->pms &= 7;
+		// The first operator of a channel may split its output; the others send it to one slot
+		STATE_WITHIN(op->connect, i % 4 ? 0 : TO_SPLIT, TO_SLOTS - 1);
+		STATE_WITHIN(op->memConnect, 0, TO_SLOTS - 1);
+		STATE_BELOW(op->fbShift, 14);
+		STATE_WITHIN(op->fbOutCurr, -(1 << 20), 1 << 20);
+		STATE_WITHIN(op->fbOutPrev, -(1 << 20), 1 << 20);
+		STATE_WITHIN(op->memValue, -(1 << 20), 1 << 20);
+	}
+	y->lfoPhase &= 255;
+	y->lfoCounter &= 15;
+	y->lfoWsel &= 3;
+	y->amd &= 0x7F;
+	STATE_WITHIN(y->pmd, 0, 127);
+	y->noiseP &= 0xFFFF;
+	STATE_BELOW(y->noiseF, 65537);
+	for (int i = 0; i < 8; i++) {
+		y->connect[i] &= 7;
+	}
+	y->timerAIndex &= 0x3FF;
+	y->timerBIndex &= 0xFF;
+	STATE_BELOW(y->sub, 64);
 }

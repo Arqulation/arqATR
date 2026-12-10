@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "riot.h"
+#include "state.h"
 
 #include <string.h>
 
@@ -135,4 +136,17 @@ void riotWrite(struct Riot* r, uint16_t address, uint8_t value) {
 		break;
 	}
 	edge(r);
+}
+
+void riotLoaded(struct Riot* r) {
+	// The interval is one of the four TIMxT sets; the prescaler counts within it
+	if (r->shift != 0 && r->shift != 3 && r->shift != 6 && r->shift != 10) {
+		r->shift = 10;
+	}
+	STATE_BELOW(r->sub, 1u << r->shift);
+	STATE_BOOL(r->expired);
+	STATE_BOOL(r->timerIrq);
+	STATE_BOOL(r->edgeIrq);
+	STATE_BOOL(r->edgeRising);
+	STATE_BOOL(r->wrapped);
 }

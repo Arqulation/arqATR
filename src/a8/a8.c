@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a8.h"
+#include "common/state.h"
 #include "cpu/jit.h"
 
 #include <math.h>
@@ -2692,6 +2693,9 @@ static void xexStep(struct A8* a) {
 // A computer with a cartridge or a disk in drive 1
 static void destroy(void* console);
 
+// What is typed to load and run a tape saved from BASIC
+static const char CLOAD[] = "CLOAD\n", RUN[] = "RUN\n";
+
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
 	bool old = machine && !strcmp(machine, "800");
@@ -2741,8 +2745,8 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 		}
 		if (first && first[3] == 0 && first[4] == 0 && first[6] == 0x01 && game->bios2) {
 			// Saved with CSAVE: CLOAD reads its short gaps, then RUN once it is in
-			a->typing = "CLOAD\n";
-			a->typingNext = "RUN\n";
+			a->typing = CLOAD;
+			a->typingNext = RUN;
 		}
 	} else if (xex) {
 		a->xex = malloc(size);
@@ -2986,26 +2990,149 @@ static bool stateSave(void* console, uint8_t* data) {
 	return true;
 }
 
+// A state brought into the range this machine can be in, or false if it is for another machine or
+// game. The ROMs, the media and what was found in them are the live machine's; pointers are made
+// again from them.
+static bool loaded(struct A8* s, const struct A8* a) {
+	STATE_BOOL(s->computer);
+	STATE_BOOL(s->xl);
+	STATE_BOOL(s->xe);
+	STATE_BOOL(s->pal);
+	STATE_BOOL(s->haveBasic);
+	if (s->computer != a->computer || s->xl != a->xl || s->xe != a->xe || s->pal != a->pal || s->haveBasic != a->haveBasic
+		|| s->cartKind != a->cartKind) {
+		return false;
+	}
+	memcpy(s->bios, a->bios, sizeof(s->bios));
+	memcpy(s->os, a->os, sizeof(s->os));
+	memcpy(s->basic, a->basic, sizeof(s->basic));
+	s->lines = a->lines;
+	s->rom = a->rom;
+	s->romSize = a->romSize;
+	s->board40k = a->board40k;
+	s->base40k = a->base40k;
+	memcpy(s->disk, a->disk, sizeof(s->disk));
+	s->tape = a->tape;
+	s->tapeSize = a->tapeSize;
+	s->xex = a->xex;
+	s->xexSize = a->xexSize;
+	// A 5200 window shows 4K of the image, which is kept in whole 4K pages, 16K at least
+	uint32_t pages = (a->romSize + 0xFFFu) & ~0xFFFu;
+	pages = pages < 0x4000 ? 0x4000 : pages;
+	for (int i = 0; i < 8; i++) {
+		if (!s->computer && s->map[i] != 0xFFFFFFFFu && (s->map[i] > pages - 0x1000 || !a->rom)) {
+			return false;
+		}
+	}
+	bool* const flags[] = { &s->basicOn, &s->resetHeld, &s->breakHeld, &s->cartOff, &s->pseudoE, &s->vblankBug,
+		&s->freeStale, &s->dmaKept, &s->pfLatchStart, &s->pfLatchEnd, &s->pfActive, &s->pfFirst, &s->pfStray,
+		&s->frameDone, &s->pfReady, &s->speaker, &s->pf.hiresLine, &s->antic.rowDli, &s->antic.vscrolling,
+		&s->antic.waitVblank, &s->antic.rowStopVscroll, &s->pia.edgeA, &s->pia.edgeB, &s->sio.command,
+		&s->tapeState.motor, &s->tapeState.started, &s->tapeState.dropped, &s->tapeState.coasting };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	s->basicOn = s->basicOn && s->haveBasic;
+	// The line's cycle, and the cycles that pass without a look from there, stay on the line
+	STATE_WITHIN(s->cycle, 0, LINE_CYCLES - 1);
+	STATE_WITHIN(s->calm, 0, LINE_CYCLES - 1 - s->cycle);
+	STATE_WITHIN(s->owed, 0, 64);
+	STATE_WITHIN(s->owedFit, 0, LINE_CYCLES);
+	STATE_WITHIN(s->antic.line, 0, s->lines - 1);
+	STATE_BELOW(s->antic.rowBytes, 49);
+	for (int i = 0; i < 8; i++) {
+		s->gtia.shiftState[i] &= 3;
+	}
+	STATE_WITHIN(s->spriteClock, 0, LINE_END_CLOCK);
+	STATE_WITHIN(s->drawnClock, LEFT_CLOCK, LINE_END_CLOCK);
+	STATE_WITHIN(s->pfStart, 0, 114);
+	STATE_WITHIN(s->pfEnd, 0, 115);
+	for (int c = 0; c < 116; c++) {
+		if (s->pfSlot[c] >= 64) {
+			s->pfSlot[c] = 0xFF;
+		}
+	}
+	// The free cycles are worked out from the DMA map again when they don't follow from it
+	struct A8* fresh = malloc(sizeof(*fresh));
+	if (!fresh) {
+		return false;
+	}
+	memcpy(fresh->dma, s->dma, sizeof(s->dma));
+	freeCycles(fresh);
+	if (memcmp(fresh->freeCycle, s->freeCycle, sizeof(s->freeCycle)) || memcmp(fresh->freeUpTo, s->freeUpTo, sizeof(s->freeUpTo))) {
+		s->freeStale = true;
+	}
+	free(fresh);
+	STATE_WITHIN(s->soundLevel, -(1 << 24), 1 << 24);
+	STATE_WITHIN(s->holdStart, 0, 240);
+	STATE_WITHIN(s->holdOption, 0, 1 << 16);
+	// The serial bus: a command frame is five bytes, a reply or a sector's data at most 260, and
+	// there are four drives
+	struct A8Sio* sio = &s->sio;
+	STATE_BELOW(sio->frameCount, 6);
+	STATE_BELOW(sio->replyCount, 261);
+	STATE_BELOW(sio->replySent, sio->replyCount + 1);
+	STATE_BELOW(sio->expect, 261);
+	if (sio->expect) {
+		STATE_BELOW(sio->writeCount, sio->expect);
+	}
+	sio->drive &= 3;
+	// The tape: a record under way lies in the file
+	struct A8Tape* t = &s->tapeState;
+	STATE_BELOW(t->at, s->tapeSize + 1);
+	if (t->record && (t->record < 8 || t->record > s->tapeSize || t->recordLength > s->tapeSize - t->record)) {
+		return false;
+	}
+	if (t->next != UINT64_MAX && (!s->tape || !t->record || t->byte >= t->recordLength)) {
+		return false;
+	}
+	if (!t->bitCycles && t->record) {
+		t->bitCycles = 1;
+	}
+	// The keys typed for a tape: CLOAD, then RUN
+	if (!s->tape || !s->typing) {
+		s->typing = s->typingNext = NULL;
+	} else if (s->typingNext) {
+		s->typing = CLOAD;
+		s->typingNext = RUN;
+	} else {
+		s->typing = RUN;
+	}
+	if (s->typing) {
+		STATE_BELOW(s->typed, strlen(s->typing) + 1);
+	}
+	STATE_BELOW(s->xexAt, s->xexSize + 1);
+	if (!s->xex) {
+		s->xexPhase = A8_XEX_NONE;
+	}
+	STATE_BELOW(s->xexPhase, A8_XEX_DONE + 1);
+	m6502Loaded(&s->cpu);
+	pokeyLoaded(&s->pokey);
+	blipLoaded(&s->blip, a->blip.factor);
+	return true;
+}
+
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A8* a = console;
 	if (size != STATE_SIZE) {
 		return false;
 	}
-	uint8_t* rom = a->rom;
-	struct A8Disk disks[4];
-	memcpy(disks, a->disk, sizeof(disks));
-	uint8_t* xex = a->xex;
-	uint8_t* tape = a->tape;
-	if (a->jit) {
-		jitReloading(a->jit, a->ram, data + offsetof(struct A8, ram), sizeof(a->ram));
+	struct A8* s = malloc(sizeof(*s));
+	if (!s) {
+		return false;
 	}
-	memcpy(a, data, STATE_SIZE);
-	a->rom = rom;
-	a->xex = xex;
-	a->tape = tape;
-	memcpy(a->disk, disks, sizeof(disks));
-	// Older states have padding there
-	a->pokey.irqLater = 0;
+	memcpy(s, data, STATE_SIZE);
+	bool ok = loaded(s, a);
+	if (ok) {
+		if (a->jit) {
+			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
+		}
+		memcpy(a, s, STATE_SIZE);
+	}
+	free(s);
+	if (!ok) {
+		return false;
+	}
 	a->pfKeyed = false;
 	a->pfBlank = false;
 	memset(a->lineKept, 0, sizeof(a->lineKept));

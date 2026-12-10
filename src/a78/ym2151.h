@@ -54,6 +54,8 @@ struct Ym2151 {
 };
 
 void ym2151Reset(struct Ym2151* y);
+// A YM2151 from a save state, brought into range
+void ym2151Loaded(struct Ym2151* y);
 // A0 low: the register number; high: its data
 void ym2151Write(struct Ym2151* y, int a0, uint8_t value);
 // A0 high reads the status (timer flags); low reads $FF

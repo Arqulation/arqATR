@@ -68,6 +68,8 @@ static inline void pokeyQuietCycle(struct Pokey* p) {
 }
 
 void pokeyReset(struct Pokey* p);
+// A POKEY from a save state, brought into range
+void pokeyLoaded(struct Pokey* p);
 void pokeyFullCycle(struct Pokey* p);
 // One machine cycle
 static inline void pokeyClock(struct Pokey* p) {

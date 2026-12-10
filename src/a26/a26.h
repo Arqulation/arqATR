@@ -210,6 +210,7 @@ struct A26 {
 
 // tia.c
 void tiaReset(struct A26* a);
+void tiaLoaded(struct Tia* t);
 void tiaClocks(struct A26* a, int clocks);
 uint8_t tiaRead(struct A26* a, uint16_t address);
 void tiaWrite(struct A26* a, uint16_t address, uint8_t value);
@@ -222,6 +223,8 @@ bool a26DetectSaveKey(const uint8_t* rom, size_t size);
 // The board whose music the TIA samples
 enum { A26_SCHEME_DPC = 19, A26_SCHEME_DPCP = 24, A26_SCHEME_CDF = 25 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
+// A board from a save state: false if it is another game's
+bool a26CartLoaded(struct A26Cart* c, const struct A26Cart* live);
 void a26CartReset(struct A26* a);
 // Every bus access passes the cartridge; a read gives ROM or RAM when the cartridge answers
 // (*driven) and a write may be the data or a bankswitch

@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 // The 6502 every Atari here has: the 2600's 6507, the 5200's and 7800's Sally (6502C) and the
 // Lynx's 65SC02. The instruction code is in m6502.inc, which each console includes with its own
@@ -32,5 +33,15 @@ struct M6502 {
 	// 65SC02: stopped by WAI until an interrupt (not used by the Lynx's CPU, which has no WAI)
 	bool waiting;
 };
+
+// A CPU from a save state: its flags made true or false
+static inline void m6502Loaded(struct M6502* c) {
+	bool* const flags[] = { &c->nmi, &c->intNow, &c->intPrev, &c->jammed, &c->held, &c->waiting };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		uint8_t byte;
+		memcpy(&byte, flags[i], 1);
+		*flags[i] = byte != 0;
+	}
+}
 
 #endif

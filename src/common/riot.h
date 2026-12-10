@@ -31,6 +31,8 @@ struct Riot {
 };
 
 void riotReset(struct Riot* r);
+// A RIOT from a save state, brought into range
+void riotLoaded(struct Riot* r);
 // One CPU cycle of the timer; call before the cycle's access
 static inline void riotClock(struct Riot* r) {
 	r->owed++;

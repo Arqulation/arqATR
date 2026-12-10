@@ -22,6 +22,8 @@ struct TiaSound {
 };
 
 void tiaSoundReset(struct TiaSound* s);
+// The TIA's sound from a save state, brought into range
+void tiaSoundLoaded(struct TiaSound* s);
 // The two clock phases, both channels
 void tiaSoundPhase0(struct TiaSound* s);
 void tiaSoundPhase1(struct TiaSound* s);

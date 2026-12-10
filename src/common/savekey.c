@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "savekey.h"
+#include "state.h"
 
 #include <string.h>
 
@@ -124,4 +125,16 @@ void saveKeyLines(struct SaveKey* k, bool clock, bool data, uint64_t cycle) {
 		}
 		k->consoleData = false;
 	}
+}
+
+void saveKeyLoaded(struct SaveKey* k, uint32_t writeCycles) {
+	k->writeCycles = writeCycles;
+	if (k->state > WAIT_ACK) {
+		k->state = IDLE;
+	}
+	STATE_BELOW(k->count, sizeof(k->packet) + 1);
+	STATE_BOOL(k->consoleData);
+	STATE_BOOL(k->keyData);
+	STATE_BOOL(k->clock);
+	STATE_BOOL(k->busy);
 }

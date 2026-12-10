@@ -24,6 +24,9 @@ struct Blip {
 };
 
 void blipInit(struct Blip* b, double clockRate, double sampleRate);
+// A buffer from a save state: the rate is the console's, and one whose samples no sound could have
+// left is cleared
+void blipLoaded(struct Blip* b, uint64_t factor);
 // A change of delta in the chip's output on a channel (0 left, 1 right), clocks into this frame
 void blipDelta(struct Blip* b, int channel, uint32_t clock, int delta);
 // Changes on both channels at once

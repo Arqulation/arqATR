@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pokey.h"
+#include "state.h"
 
 #include <string.h>
 
@@ -1016,4 +1017,37 @@ void pokeySerialIn(struct Pokey* p, uint8_t byte) {
 	if (p->irqen & 0x20) {
 		p->irqst &= ~0x20;
 	}
+}
+
+void pokeyLoaded(struct Pokey* p) {
+	// The generators' places pick from their tables, the dividers count within their periods, and
+	// a counter holds at most a byte's reload (each of a joined pair counts its own byte)
+	if (p->poly17 > POLY17) {
+		p->poly17 %= POLY17;
+	}
+	p->poly9 &= POLY9;
+	p->poly5 &= POLY5;
+	p->poly4 &= POLY4;
+	p->div64 %= 28;
+	p->div15 %= 114;
+	for (int i = 0; i < 4; i++) {
+		STATE_WITHIN(p->counter[i], -256, 256);
+		STATE_BELOW(p->borrow[i], 4);
+		STATE_BOOL(p->output[i]);
+	}
+	STATE_BOOL(p->highpass[0]);
+	STATE_BOOL(p->highpass[1]);
+	STATE_BELOW(p->shutOff, 17);
+	STATE_BELOW(p->serCount, 11);
+	p->scanCycles %= 114;
+	STATE_WITHIN(p->level, 0, 60);
+	STATE_BOOL(p->scanning);
+	STATE_BOOL(p->keyDown);
+	STATE_BOOL(p->shiftDown);
+	STATE_BOOL(p->serOverrun);
+	STATE_BOOL(p->serValid);
+	STATE_BOOL(p->serPhase);
+	STATE_BOOL(p->serLine);
+	STATE_BOOL(p->serialBaud);
+	STATE_BOOL(p->fast);
 }

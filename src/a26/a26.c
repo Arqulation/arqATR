@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a26.h"
+#include "common/state.h"
 
 #include "cpu/jit.h"
 
@@ -649,15 +650,52 @@ static bool stateSave(void* console, uint8_t* data) {
 	return true;
 }
 
+// A state brought into the range this console can be in, or false if it is for another game
+static bool loaded(struct A26* s, const struct A26* a) {
+	if (!a26CartLoaded(&s->cart, &a->cart)) {
+		return false;
+	}
+	s->romCopy = a->romCopy;
+	m6502Loaded(&s->cpu);
+	riotLoaded(&s->riot);
+	tiaLoaded(&s->tia);
+	saveKeyLoaded(&s->key, a->key.writeCycles);
+	blipLoaded(&s->blip, a->blip.factor);
+	for (int i = 0; i < 2; i++) {
+		STATE_BELOW(s->controller[i], A26_GENESIS + 1);
+		STATE_BELOW(s->wanted[i], A26_GENESIS + 1);
+		STATE_WITHIN(s->wheel[i], -(1 << 30), 1 << 30);
+	}
+	STATE_WITHIN(s->firstLine, 0, A26_MAX_LINES - 1);
+	STATE_WITHIN(s->height, 0, A26_MAX_LINES - s->firstLine);
+	STATE_WITHIN(s->detect, 0, 40);
+	STATE_WITHIN(s->detectPal, -40, 40);
+	bool* const flags[] = { &s->lastWrite, &s->wsync, &s->swapPorts, &s->swapPaddles, &s->knownPal, &s->saveKey, &s->pal,
+		&s->palColors, &s->frameDone };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	return true;
+}
+
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A26* a = console;
 	if (size != STATE_SIZE) {
 		return false;
 	}
-	uint8_t* rom = a->romCopy;
-	memcpy(a, data, STATE_SIZE);
-	a->romCopy = rom;
-	a->cart.rom = rom;
+	struct A26* s = malloc(sizeof(*s));
+	if (!s) {
+		return false;
+	}
+	memcpy(s, data, STATE_SIZE);
+	bool ok = loaded(s, a);
+	if (ok) {
+		memcpy(a, s, STATE_SIZE);
+	}
+	free(s);
+	if (!ok) {
+		return false;
+	}
 	a->tiaOwed = 0;
 	a->dpcApplied = a->accesses;
 	memset(a->rowKept, 0, sizeof(a->rowKept));

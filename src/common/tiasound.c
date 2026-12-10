@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "tiasound.h"
+#include "state.h"
 
 #include <string.h>
 
@@ -82,4 +83,20 @@ int tiaSoundLevel(const struct TiaSound* s) {
 	// The two channels' volume resistors feed one output, which saturates a little as they add
 	int v = (s->channel[0].pulse & 1) * s->channel[0].audv + (s->channel[1].pulse & 1) * s->channel[1].audv;
 	return v * 30000 / (30 + v);
+}
+
+void tiaSoundLoaded(struct TiaSound* s) {
+	for (int i = 0; i < 2; i++) {
+		struct TiaChannel* c = &s->channel[i];
+		c->audc &= 0x0F;
+		c->audf &= 0x1F;
+		c->audv &= 0x0F;
+		c->divider &= 0x1F;
+		c->noise &= 0x1F;
+		c->pulse &= 0x0F;
+		STATE_BOOL(c->enable);
+		STATE_BOOL(c->noiseFeedback);
+		STATE_BOOL(c->noiseBit);
+		STATE_BOOL(c->hold);
+	}
 }

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a26.h"
+#include "common/state.h"
 #include "md5.h"
 #include "common/thumb.h"
 
@@ -1514,4 +1515,39 @@ int a26CartSound(struct A26* a, uint32_t frameClock) {
 	// Each access's three TIA clocks see the oscillator as it was before the access
 	a26CartSync(a, a->dpcHold ? a->accesses : a->dpcBase + (frameClock - a->dpcClockStart) / 3);
 	return dpcMusicLevel(&a->cart);
+}
+
+bool a26CartLoaded(struct A26Cart* c, const struct A26Cart* live) {
+	// A state for another game's board is refused; what the board found in the ROM is the game's
+	if (c->size != live->size || c->scheme != live->scheme) {
+		return false;
+	}
+	c->rom = live->rom;
+	c->cdfKind = live->cdfKind;
+	c->cdfStreams = live->cdfStreams;
+	c->cdfIncrements = live->cdfIncrements;
+	c->cdfWaves = live->cdfWaves;
+	c->cdfFetcherOffset = live->cdfFetcherOffset;
+	c->startBank = live->startBank;
+	for (int i = 0; i < 4; i++) {
+		if (c->scheme == B_CDF && c->slice[i] > c->size - 1024) {
+			return false;
+		}
+	}
+	c->ramPage &= 3;
+	for (int i = 0; i < 8; i++) {
+		c->dpcCounter[i] &= 0xFFF;
+		c->dpcpFrac[i] &= 0xFFFFF;
+		STATE_BOOL(c->dpcMusic[i]);
+	}
+	for (int i = 0; i < 3; i++) {
+		c->dpcpWave[i] &= 0x7F;
+	}
+	STATE_BELOW(c->dpcpParamCount, 9);
+	bool* const flags[] = { &c->superchip, &c->ramOn, &c->feArmed, &c->arWriteEnable, &c->arPower, &c->dpcpFastFetch,
+		&c->dpcpLdaImmediate, &c->cdfLdx, &c->cdfLdy };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	return true;
 }

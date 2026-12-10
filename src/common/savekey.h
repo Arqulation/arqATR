@@ -32,6 +32,8 @@ struct SaveKey {
 
 // Erased (all $FF) and idle
 void saveKeyInit(struct SaveKey* k, uint32_t writeCycles);
+// A SaveKey from a save state, brought into range; its write time is the console's
+void saveKeyLoaded(struct SaveKey* k, uint32_t writeCycles);
 // The lines as the console leaves them after a write to its port, at a CPU cycle
 void saveKeyLines(struct SaveKey* k, bool clock, bool data, uint64_t cycle);
 // Whether the chip leaves the data line high

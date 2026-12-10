@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a26.h"
+#include "common/state.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1196,4 +1197,46 @@ void tiaReset(struct A26* a) {
 	t->bl.width = 1;
 	t->bl.hmClocks = 8;
 	tiaSoundReset(&t->sound);
+}
+
+void tiaLoaded(struct Tia* t) {
+	STATE_WITHIN(t->hctr, 0, TIA_LINE - 1);
+	STATE_WITHIN(t->hctrDelta, 0, TIA_LINE);
+	STATE_WITHIN(t->line, 0, A26_MAX_LINES);
+	struct TiaObject* const objects[5] = { &t->p[0], &t->p[1], &t->m[0], &t->m[1], &t->bl };
+	for (int i = 0; i < 5; i++) {
+		struct TiaObject* o = objects[i];
+		// A player's pixels are one, two or four clocks wide (the others' divider is unused); a
+		// missile or the ball up to eight
+		STATE_BELOW(o->counter, TIA_WIDTH);
+		STATE_BELOW(o->lastMove, TIA_WIDTH);
+		o->decodes &= 7;
+		STATE_BELOW(o->sample, 9);
+		if (i < 2 && o->divider != 1 && o->divider != 2 && o->divider != 4) {
+			o->divider = 1;
+		}
+		if (i < 2 && o->dividerPending != 1 && o->dividerPending != 2 && o->dividerPending != 4) {
+			o->dividerPending = 1;
+		}
+		o->trip &= 1;
+		STATE_BELOW(o->width, 9);
+		STATE_BELOW(o->effectiveWidth, 9);
+		o->hmClocks &= 15;
+		STATE_BOOL(o->rendering);
+		STATE_BOOL(o->moving);
+		STATE_BOOL(o->on);
+	}
+	STATE_WITHIN(t->queued, 0, 16);
+	for (int i = 0; i < t->queued; i++) {
+		STATE_WITHIN(t->queue[i].delay, 0, 15);
+	}
+	STATE_WITHIN(t->soundLevel, 0, 30000);
+	bool* const flags[] = { &t->hblank, &t->extendedHblank, &t->movement, &t->vdel[0], &t->vdel[1], &t->reflect[0],
+		&t->reflect[1], &t->enam[0], &t->enam[1], &t->resmp[0], &t->resmp[1], &t->enablNew, &t->enablOld, &t->vdelBl,
+		&t->pfReflect, &t->pfReflectLatched, &t->pfOn, &t->score, &t->pfPriority, &t->vsync, &t->vblank, &t->dump,
+		&t->latch, &t->latched[0], &t->latched[1] };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	tiaSoundLoaded(&t->sound);
 }
