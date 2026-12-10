@@ -45,13 +45,13 @@ static bool loadAtx(struct A8Disk* d, char* error, size_t errorSize) {
 	d->atx = true;
 	d->sectorSize = 128;
 	d->sectors = 720;
-	uint32_t track = le32(f + 28);
+	uint64_t track = le32(f + 28);
 	while (track && track + 32 <= size) {
 		uint32_t next = le32(f + track);
 		uint16_t type = le16(f + track + 4);
 		uint8_t number = f[track + 8];
 		uint16_t count = le16(f + track + 10);
-		uint32_t chunk = track + le32(f + track + 20);
+		uint64_t chunk = track + le32(f + track + 20);
 		if (!next) {
 			break;
 		}
@@ -59,7 +59,7 @@ static bool loadAtx(struct A8Disk* d, char* error, size_t errorSize) {
 			struct A8Track* t = &d->track[number];
 			// The chunks: the sector list, then sector data and extras (weak bytes among them)
 			while (chunk + 8 <= size && chunk < track + next) {
-				uint32_t chunkSize = le32(f + chunk);
+				uint64_t chunkSize = le32(f + chunk);
 				uint8_t chunkType = f[chunk + 4];
 				uint8_t index = f[chunk + 5];
 				if (!chunkSize) {
@@ -69,10 +69,13 @@ static bool loadAtx(struct A8Disk* d, char* error, size_t errorSize) {
 					for (uint16_t i = 0; i < count && t->count < 64 && chunk + 8 + i * 8 + 8 <= size; i++) {
 						const uint8_t* h = f + chunk + 8 + i * 8;
 						struct A8Sector* s = &t->sector[t->count];
+						if (track + le32(h + 4) + 128 > size) {
+							continue;
+						}
 						t->number[t->count] = h[0];
 						s->status = h[1];
 						s->angle = le16(h + 2);
-						s->offset = track + le32(h + 4);
+						s->offset = (uint32_t) (track + le32(h + 4));
 						s->weak = 0xFFFF;
 						t->count++;
 					}
@@ -108,6 +111,10 @@ struct Cells {
 
 static bool cellPush(struct Cells* c, uint8_t bit, uint32_t time) {
 	if (c->count == c->capacity) {
+		// A track's turns hold a few million half-cells at most
+		if (c->capacity >= 1u << 25) {
+			return false;
+		}
 		uint32_t capacity = c->capacity ? c->capacity * 2 : 65536;
 		uint8_t* b = realloc(c->bit, capacity);
 		if (b) {
@@ -143,7 +150,8 @@ static bool scpCells(struct Cells* c, const uint8_t* f, uint32_t size, uint32_t 
 	uint32_t now = 0;
 	for (unsigned r = 0; r < turns; r++) {
 		const uint8_t* entry = f + track + 4 + r * 12;
-		uint32_t count = le32(entry + 4), at = track + le32(entry + 8);
+		uint32_t count = le32(entry + 4);
+		uint64_t at = (uint64_t) track + le32(entry + 8);
 		if (at > size || count > (size - at) / 2) {
 			return false;
 		}
@@ -260,7 +268,7 @@ static bool loadScp(struct A8Disk* d, char* error, size_t errorSize) {
 	// Side 0's tracks are the even entries
 	for (unsigned number = 0; number < 40; number++) {
 		uint32_t track = le32(f + 16 + number * 8);
-		if (!track || track + 4 + turns * 12 > size || memcmp(f + track, "TRK", 3)) {
+		if (!track || (uint64_t) track + 4 + turns * 12 > size || memcmp(f + track, "TRK", 3)) {
 			continue;
 		}
 		// The 810 turns at 288 rpm and writes a half-cell every 4 microseconds: as a share of the
@@ -361,6 +369,10 @@ bool a8SaveDisk(struct A8Disk* d) {
 
 bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error, size_t errorSize) {
 	memset(d, 0, sizeof(*d));
+	if (size > A8_FILE_MOST) {
+		snprintf(error, errorSize, "disk image too large (%zu bytes)", size);
+		return false;
+	}
 	d->image = malloc(size);
 	if (!d->image) {
 		return false;
@@ -402,6 +414,9 @@ void a8DiskFree(struct A8Disk* d) {
 // Where a sector's bytes are in an ATR or XFD image, and how many
 static const uint8_t* sectorAt(const struct A8Disk* d, unsigned sector, unsigned* length) {
 	*length = sector <= 3 ? 128 : d->sectorSize;
+	if (!sector) {
+		return NULL;
+	}
 	uint32_t at = d->dataOffset;
 	if (d->sectorSize == 256 && sector > 3) {
 		at += 384 + (sector - 4) * 256;

@@ -2715,6 +2715,11 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 	a->lines = a->pal ? 312 : 262;
 	const uint8_t* data = game->data;
 	size_t size = game->size;
+	if (size > A8_FILE_MOST) {
+		snprintf(error, errorSize, "too large for an Atari 8-bit computer's cartridge, disk or tape (%zu bytes)", size);
+		free(a);
+		return NULL;
+	}
 	bool tape = size >= 8 && !memcmp(data, "FUJI", 4);
 	// A program file starts $FF $FF, but so can a bare cartridge image: one the
 	// size of a cartridge is a program only when its name says so
@@ -2730,7 +2735,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 		const uint8_t* first = NULL;
 		for (size_t at = 0; at + 8 <= size; at += 8 + (data[at + 4] | data[at + 5] << 8)) {
 			if (!memcmp(data + at, "data", 4)) {
-				first = data + at + 8;
+				first = at + 15 <= size ? data + at + 8 : NULL;
 				break;
 			}
 		}
@@ -2769,7 +2774,9 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 			: type == 33 || type == 34 || type == 35 || type == 36 || type == 37 || type == 38 ? A8_CART_XEGS_SWITCH
 			: type == 54 || type == 55 || type == 56 ? A8_CART_SIC
 			: a8CartDetect(data, size);
-		if (a->cartKind == A8_CART_NONE) {
+		// A board reads whole banks: 16K ones for the 16K board and SIC!, 8K ones for XEGS
+		size_t least = a->cartKind == A8_CART_16K || a->cartKind == A8_CART_SIC ? 0x4000 : a->cartKind == A8_CART_8K ? 1 : 0x2000;
+		if (a->cartKind == A8_CART_NONE || size < least) {
 			snprintf(error, errorSize, "not a cartridge or disk image the Atari 8-bit computers take (%zu bytes)", size);
 			free(a->rom);
 			free(a);
@@ -2810,8 +2817,15 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	}
 	memcpy(a->bios, game->bios + game->biosSize - 0x800, 0x800);
 	size_t size = game->size;
-	a->rom = malloc(size < 0x1000 ? 0x1000 : size);
-	memset(a->rom, 0xFF, size < 0x1000 ? 0x1000 : size);
+	if (size > A8_FILE_MOST) {
+		snprintf(error, errorSize, "too large for a 5200 cartridge (%zu bytes)", size);
+		free(a);
+		return NULL;
+	}
+	// Whole 4K pages, so a window over the image's end shows $FF past it
+	size_t pages = (size + 0xFFF) & ~(size_t) 0xFFF;
+	a->rom = malloc(pages < 0x4000 ? 0x4000 : pages);
+	memset(a->rom, 0xFF, pages < 0x4000 ? 0x4000 : pages);
 	memcpy(a->rom, game->data, size);
 	a->romSize = (uint32_t) size;
 	for (int i = 0; i < 8; i++) {

@@ -75,6 +75,8 @@ struct Pia {
 	uint8_t cb2;
 };
 
+// The largest cartridge, disk or tape image taken: 16 MB
+enum { A8_FILE_MOST = 0x1000000 };
 enum A8Cart { A8_CART_NONE, A8_CART_8K, A8_CART_16K, A8_CART_XEGS, A8_CART_XEGS_SWITCH, A8_CART_SIC };
 
 // A disk drive on the serial bus with its image: sectors of 128 or 256 bytes, the first three

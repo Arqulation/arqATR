@@ -20,7 +20,7 @@ static uint16_t le16(const uint8_t* p) {
 }
 
 bool a8TapeLoad(struct A8* a, const uint8_t* data, size_t size) {
-	if (size < 8 || memcmp(data, "FUJI", 4)) {
+	if (size < 8 || size > A8_FILE_MOST || memcmp(data, "FUJI", 4)) {
 		return false;
 	}
 	a->tape = malloc(size);
@@ -38,7 +38,11 @@ static bool nextRecord(struct A8* a, uint64_t now) {
 	struct A8Tape* t = &a->tapeState;
 	while (t->at + 8 <= a->tapeSize) {
 		const uint8_t* c = a->tape + t->at;
-		uint16_t length = le16(c + 4), aux = le16(c + 6);
+		uint32_t length = le16(c + 4), aux = le16(c + 6);
+		// A chunk that runs past the file's end stops there
+		if (length > a->tapeSize - t->at - 8) {
+			length = a->tapeSize - t->at - 8;
+		}
 		if (!memcmp(c, "baud", 4) && aux) {
 			t->bitCycles = MACHINE_HZ / aux;
 		}
