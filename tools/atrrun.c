@@ -9,7 +9,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <signal.h>
 #include <time.h>
+#include <unistd.h>
 #endif
 
 static double monotonicSeconds(void) {
@@ -117,6 +119,97 @@ static const char* option(const char* key) {
 	return NULL;
 }
 
+static bool writeFile(const char* path, const void* data, size_t size) {
+	FILE* f = fopen(path, "wb");
+	bool good = f && fwrite(data, 1, size, f) == size;
+	if (f) {
+		fclose(f);
+	}
+	return good;
+}
+
+static uint64_t fuzzRandom;
+
+static uint32_t fuzzNext(void) {
+	fuzzRandom = fuzzRandom * 6364136223846793005ull + 1442695040888963407ull;
+	return (uint32_t) (fuzzRandom >> 33);
+}
+
+#ifndef _WIN32
+static void fuzzHang(int signal) {
+	(void) signal;
+	static const char message[] = "fuzz: a state hung the console\n";
+	(void) !write(2, message, sizeof(message) - 1);
+	_exit(3);
+}
+#endif
+
+// --fuzz-states: the state as saved must load and save again byte for byte; then each round spoils a
+// few runs of the state's bytes (any byte, or the ends of a range), loads it, which may refuse it, and
+// runs on. Built with the address and undefined behaviour sanitizers, a read past a table or a shift out
+// of range stops it; a state that keeps the console from finishing a frame stops it too.
+static int fuzzStates(const struct AtrCore* core, void* console, long rounds, uint64_t seed) {
+	size_t size = core->stateSize(console);
+	uint8_t* saved = malloc(size);
+	uint8_t* again = malloc(size);
+	uint8_t* spoilt = malloc(size);
+	if (!saved || !again || !spoilt || !core->stateSave(console, saved) || !core->stateLoad(console, saved, size)
+		|| !core->stateSave(console, again) || memcmp(saved, again, size)) {
+		fprintf(stderr, "fuzz: the state didn't save, load and save the same\n");
+		for (size_t i = 0, shown = 0; saved && again && i < size && shown < 16; i++) {
+			if (saved[i] != again[i]) {
+				fprintf(stderr, "fuzz: byte %zu was %02X, then %02X\n", i, saved[i], again[i]);
+				shown++;
+			}
+		}
+		return 1;
+	}
+	fuzzRandom = seed;
+	struct AtrInput input;
+	memset(&input, 0, sizeof(input));
+	long refused = 0;
+#ifndef _WIN32
+	signal(SIGALRM, fuzzHang);
+#endif
+	for (long round = 0; round < rounds; round++) {
+		memcpy(spoilt, saved, size);
+		int runs = 1 + (int) (fuzzNext() % 8);
+		for (int r = 0; r < runs; r++) {
+			size_t at = (size_t) (((uint64_t) fuzzNext() << 32 | fuzzNext()) % size);
+			size_t length = 1 + fuzzNext() % 16;
+			uint32_t kind = fuzzNext() % 4;
+			for (size_t i = at; i < at + length && i < size; i++) {
+				spoilt[i] = kind == 0 ? 0xFF : kind == 1 ? 0 : (uint8_t) fuzzNext();
+			}
+		}
+		if (!core->stateLoad(console, spoilt, size)) {
+			refused++;
+		}
+#ifndef _WIN32
+		alarm(20);
+#endif
+		for (int frame = 0; frame < 10; frame++) {
+			input.port[0].buttons = fuzzNext() & 0xFF;
+			core->run(console, &input);
+			int16_t samples[4096 * 2];
+			while (core->audio(console, samples, 4096) > 0) {
+			}
+		}
+#ifndef _WIN32
+		alarm(0);
+#endif
+		if (!core->stateLoad(console, saved, size)) {
+			fprintf(stderr, "fuzz: round %ld: the saved state no longer loads\n", round);
+			return 1;
+		}
+	}
+	printf("fuzz: %ld rounds, %ld states refused\n", rounds, refused);
+	free(saved);
+	free(again);
+	free(spoilt);
+	return 0;
+}
+
 struct Event {
 	long frame;
 	int port;
@@ -135,6 +228,10 @@ int main(int argc, char** argv) {
 	const char* inputPath = NULL;
 	const char* dump = NULL;
 	const char* savePath = NULL;
+	const char* stateIn = NULL;
+	const char* stateOut = NULL;
+	long fuzzRounds = 0;
+	uint64_t fuzzSeed = 1;
 	const char* systemName = NULL;
 	long frames = 60, hashEvery = 0, ppmEvery = 0, ppmFrom = 0, ppmTo = -1;
 	bool stateCheck = false, runAhead = false, framesGiven = false, hostStats = false;
@@ -174,6 +271,13 @@ int main(int argc, char** argv) {
 			dump = argv[++i];
 		} else if (!strcmp(a, "--save") && i + 1 < argc) {
 			savePath = argv[++i];
+		} else if (!strcmp(a, "--state-in") && i + 1 < argc) {
+			stateIn = argv[++i];
+		} else if (!strcmp(a, "--state-out") && i + 1 < argc) {
+			stateOut = argv[++i];
+		} else if (!strcmp(a, "--fuzz-states") && i + 2 < argc) {
+			fuzzRounds = atol(argv[++i]);
+			fuzzSeed = strtoull(argv[++i], NULL, 0);
 		} else if (!strcmp(a, "--state-check")) {
 			stateCheck = true;
 		} else if (!strcmp(a, "--runahead")) {
@@ -246,6 +350,15 @@ int main(int argc, char** argv) {
 			memcpy(save, file, fileSize < saveSize ? fileSize : saveSize);
 			free(file);
 		}
+	}
+	if (stateIn) {
+		size_t fileSize = 0;
+		uint8_t* file = readFile(stateIn, &fileSize);
+		if (!file || !core->stateLoad || !core->stateLoad(console, file, fileSize)) {
+			fprintf(stderr, "%s: the state didn't load\n", stateIn);
+			return 1;
+		}
+		free(file);
 	}
 
 	struct Event* events = NULL;
@@ -387,6 +500,18 @@ int main(int argc, char** argv) {
 		if (f) {
 			fclose(f);
 		}
+	}
+	if (stateOut) {
+		size_t size = core->stateSize(console);
+		uint8_t* out = malloc(size);
+		if (!out || !core->stateSave(console, out) || !writeFile(stateOut, out, size)) {
+			fprintf(stderr, "%s: the state didn't save\n", stateOut);
+			return 1;
+		}
+		free(out);
+	}
+	if (fuzzRounds && fuzzStates(core, console, fuzzRounds, fuzzSeed)) {
+		return 1;
 	}
 	if (save) {
 		FILE* f = fopen(savePath, "wb");
