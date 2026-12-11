@@ -582,6 +582,9 @@ static inline bool holey(const struct Maria* m, uint16_t address) {
 static int cells(struct A78* a, uint16_t address, uint8_t x, uint8_t palette, bool wide) {
 	struct Maria* m = &a->maria;
 	uint8_t data = peek(a, address);
+	if (!data && !m->kangaroo) {
+		return wide ? 2 : 4;
+	}
 	uint8_t* line = m->lineRam[m->active];
 	palette <<= 2;
 	if (wide) {
@@ -710,23 +713,28 @@ static void showLine(struct A78* a, int line, int end) {
 		uint8_t c = i & 3 ? m->palette[i] : m->palette[0];
 		colors[i] = a->colors[m->colorKill ? c & 0x0F : c];
 	}
-	for (int x = from; x < end; x++) {
-		uint8_t c = in[x];
-		switch (m->readMode) {
-		case 2:
-			// 320B and 320D
+	switch (m->readMode) {
+	case 2:
+		// 320B and 320D
+		for (int x = from; x < end; x++) {
+			uint8_t c = in[x];
 			out[2 * x] = colors[(c & 0x10) | (c & 2) | (c >> 3 & 1)];
 			out[2 * x + 1] = colors[(c & 0x10) | (c << 1 & 2) | (c >> 2 & 1)];
-			break;
-		case 3:
-			// 320A and 320C
+		}
+		break;
+	case 3:
+		// 320A and 320C
+		for (int x = from; x < end; x++) {
+			uint8_t c = in[x];
 			out[2 * x] = colors[(c & 0x1C) | (c & 2)];
 			out[2 * x + 1] = colors[(c & 0x1C) | (c << 1 & 2)];
-			break;
-		default:
-			out[2 * x] = out[2 * x + 1] = colors[c];
-			break;
 		}
+		break;
+	default:
+		for (int x = from; x < end; x++) {
+			out[2 * x] = out[2 * x + 1] = colors[in[x]];
+		}
+		break;
 	}
 }
 
@@ -765,12 +773,18 @@ static void advanceSlow(struct A78* a, int clocks) {
 		a->cycleClocks &= 3;
 		riotClocks(&a->riot, (uint32_t) cycles);
 		if (a->cart.pokeyAt) {
-			while (cycles--) {
+			while (cycles > 0) {
+				int quiet = pokeyQuietCycles(&a->pokey, cycles);
+				if (quiet) {
+					cycles -= quiet;
+					continue;
+				}
 				int before = a->pokey.level;
-				pokeyClock(&a->pokey);
+				pokeyFullCycle(&a->pokey);
 				if (a->pokey.level != before) {
 					sound(a, a->line * LINE_CLOCKS + a->lineClock);
 				}
+				cycles--;
 			}
 		}
 		if (a->lineClock < next) {

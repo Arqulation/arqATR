@@ -79,6 +79,13 @@ static inline void pokeyClock(struct Pokey* p) {
 		pokeyFullCycle(p);
 	}
 }
+// Runs up to cycles of the quiet ones to come at once, returning how many
+static inline int pokeyQuietCycles(struct Pokey* p, int cycles) {
+	int n = cycles < p->quiet ? cycles : p->quiet;
+	p->quiet = (uint16_t) (p->quiet - n);
+	p->owedCycles = (uint16_t) (p->owedCycles + n);
+	return n;
+}
 uint8_t pokeyRead(struct Pokey* p, uint16_t address);
 void pokeyWrite(struct Pokey* p, uint16_t address, uint8_t value);
 // A key going down (with its code) or up; a key press raises the keyboard interrupt
