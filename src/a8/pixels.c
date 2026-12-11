@@ -55,6 +55,41 @@ void a8FillClocks(uint32_t* out, const uint8_t* reg, const uint32_t* pixel, int 
 	}
 }
 
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+
+// Eight clocks a time, two a store: each clock's register less one, times 4, plus 0 to 3 twice over,
+// picks its colour's bytes from colours 1-4 or, 16 lower, from 5-8 (a pick out of a table's range
+// is 0)
+static inline uint8x16_t pick(uint8x16_t low, uint8x16_t top, uint8x16_t picks, uint8x16_t lane, uint8x16_t high) {
+	return vorrq_u8(vqtbl1q_u8(low, vaddq_u8(picks, lane)), vqtbl1q_u8(top, vaddq_u8(picks, high)));
+}
+
+void a8FillClocks(uint32_t* out, const uint8_t* reg, const uint32_t* pixel, int count) {
+	static const uint8_t spread[4][16] = {
+		{ 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1 },
+		{ 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3 },
+		{ 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5 },
+		{ 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7 },
+	};
+	static const uint8_t lanes[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 };
+	uint8x16_t const lane = vld1q_u8(lanes), high = vsubq_u8(lane, vdupq_n_u8(16));
+	uint8x16_t const which0 = vld1q_u8(spread[0]), which1 = vld1q_u8(spread[1]);
+	uint8x16_t const which2 = vld1q_u8(spread[2]), which3 = vld1q_u8(spread[3]);
+	const uint8_t* bytes = (const uint8_t*) (pixel + 1);
+	uint8x16_t const low = vld1q_u8(bytes), top = vld1q_u8(bytes + 16);
+	int c = 0;
+	for (; c + 8 <= count; c += 8) {
+		uint8x16_t at = vcombine_u8(vshl_n_u8(vsub_u8(vld1_u8(&reg[c]), vdup_n_u8(1)), 2), vdup_n_u8(0));
+		uint8_t* o = (uint8_t*) &out[c * 2];
+		vst1q_u8(o, pick(low, top, vqtbl1q_u8(at, which0), lane, high));
+		vst1q_u8(o + 16, pick(low, top, vqtbl1q_u8(at, which1), lane, high));
+		vst1q_u8(o + 32, pick(low, top, vqtbl1q_u8(at, which2), lane, high));
+		vst1q_u8(o + 48, pick(low, top, vqtbl1q_u8(at, which3), lane, high));
+	}
+	fillPlain(out + c * 2, reg + c, pixel, count - c);
+}
+
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 
@@ -70,22 +105,14 @@ void a8FillClocks(uint32_t* out, const uint8_t* reg, const uint32_t* pixel, int 
 	static const uint8_t lanes[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 };
 	uint8x16_t const lane = vld1q_u8(lanes);
 	const uint8_t* bytes = (const uint8_t*) (pixel + 1);
-#if defined(__aarch64__)
-	uint8x16x2_t colours = { { vld1q_u8(bytes), vld1q_u8(bytes + 16) } };
-#else
 	uint8x8x4_t colours = { { vld1_u8(bytes), vld1_u8(bytes + 8), vld1_u8(bytes + 16), vld1_u8(bytes + 24) } };
-#endif
 	int c = 0;
 	for (; c + 8 <= count; c += 8) {
 		uint8x8_t at = vshl_n_u8(vsub_u8(vld1_u8(&reg[c]), vdup_n_u8(1)), 2);
 		for (int k = 0; k < 4; k++) {
 			uint8x16_t which = vld1q_u8(spread[k]);
 			uint8x16_t picks = vaddq_u8(vcombine_u8(vtbl1_u8(at, vget_low_u8(which)), vtbl1_u8(at, vget_high_u8(which))), lane);
-#if defined(__aarch64__)
-			uint8x16_t got = vqtbl2q_u8(colours, picks);
-#else
 			uint8x16_t got = vcombine_u8(vtbl4_u8(colours, vget_low_u8(picks)), vtbl4_u8(colours, vget_high_u8(picks)));
-#endif
 			vst1q_u8((uint8_t*) &out[c * 2 + k * 4], got);
 		}
 	}
