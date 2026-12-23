@@ -141,6 +141,10 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	bool plain = !(g->prior & 0xC0) && !hires;
 	// A stretch with no object showing, on a plain line, is its playfield's colours
 	uint32_t pixel[9], lit[9], value[16];
+	// On a plain line, a clock with the same objects and register as the one before it, on the
+	// same side of the collision window, has its colour and collisions too
+	unsigned lastKey = ~0u;
+	uint32_t lastColour = 0;
 	if (!pseudo) {
 		for (int r = 0; r < 9; r++) {
 			pixel[r] = a->colors[g->color[r]];
@@ -208,6 +212,13 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 			}
 			continue;
 		}
+		unsigned const key = (unsigned) objects4 << 8 | (unsigned) reg << 1 | (x >= 0x22 && x < 0xDE);
+		if (plain && key == lastKey) {
+			if (out) {
+				out[(x - LEFT_CLOCK) * 2] = out[(x - LEFT_CLOCK) * 2 + 1] = lastColour;
+			}
+			continue;
+		}
 		uint8_t p = objects4 & 15, m = objects4 >> 4;
 		// The playfield as collisions see it: one bit for each of PF0-PF3
 		uint8_t field = reg >= COLPF0 && reg <= COLPF3 ? 1 << (reg - COLPF0) : 0;
@@ -232,6 +243,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 			}
 		}
 		if (!out) {
+			lastKey = plain ? key : lastKey;
 			continue;
 		}
 		// Missiles take their players' colours, or with the fifth player enabled PF3's
@@ -306,6 +318,10 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 			right = a->colors[pf->hires[x] & 1 ? lit : color];
 		} else {
 			left = right = a->colors[color];
+		}
+		if (plain) {
+			lastKey = key;
+			lastColour = left;
 		}
 		out[(x - LEFT_CLOCK) * 2] = left;
 		out[(x - LEFT_CLOCK) * 2 + 1] = right;
