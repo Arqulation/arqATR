@@ -784,6 +784,51 @@ static void playfield(struct A8* a, struct Playfield* pf) {
 			row = 7 - row;
 		}
 		uint16_t base = (uint16_t) (((n->chbase & (mode <= 5 ? 0xFC : 0xFE)) << 8) + (row & 7));
+		if (mode >= 8) {
+			// The map modes: each byte's registers straight from its table, the bytes wholly on
+			// the line without a check each
+			const uint8_t* table = mode == 8 ? mapFour16[0] : mode == 10 ? mapFour8[0]
+				: mode == 13 || mode == 14 ? mapFour4[0] : mapTwo8[0];
+			int const end = to < 228 ? to : 228;
+			int first = data >= from ? 0 : (from - data + perByte - 1) / perByte;
+			int last = end >= data ? (end - data) / perByte : 0;
+			first = first < shown ? first : shown;
+			last = last < shown ? last : shown;
+			last = last > first ? last : first;
+			for (int i = 0; i < first; i++) {
+				const uint8_t* regs = table + n->row[i] * perByte;
+				int x = data + i * perByte;
+				for (int k = 0; k < perByte; k++) {
+					if (x + k >= from && x + k < end) {
+						pf->reg[x + k] = regs[k];
+					}
+				}
+			}
+			uint8_t* at = &pf->reg[data + first * perByte];
+			if (perByte == 4) {
+				for (int i = first; i < last; i++, at += 4) {
+					memcpy(at, table + n->row[i] * 4, 4);
+				}
+			} else if (perByte == 8) {
+				for (int i = first; i < last; i++, at += 8) {
+					memcpy(at, table + n->row[i] * 8, 8);
+				}
+			} else {
+				for (int i = first; i < last; i++, at += 16) {
+					memcpy(at, table + n->row[i] * 16, 16);
+				}
+			}
+			for (int i = last; i < shown; i++) {
+				const uint8_t* regs = table + n->row[i] * perByte;
+				int x = data + i * perByte;
+				for (int k = 0; k < perByte; k++) {
+					if (x + k >= from && x + k < end) {
+						pf->reg[x + k] = regs[k];
+					}
+				}
+			}
+			return;
+		}
 		for (int i = 0; i < shown; i++) {
 			uint8_t byte = n->row[i];
 			int x = data + i * perByte;
@@ -1822,10 +1867,6 @@ static uint8_t piaRead(struct A8* a, uint16_t address) {
 }
 
 // The PIA's IRQ line: CA2's or CB2's flag with its interrupt enabled, as an input
-bool a8PiaIrq(const struct A8* a) {
-	return (a->pia.pactl & 0x68) == 0x48 || (a->pia.pbctl & 0x68) == 0x48;
-}
-
 // A control register write: bits 0-5 are written, bits 6-7 are the flags. CA2's flag is set by a
 // rise after it was driven low (110) once an input mode watching for a rise (x1x) comes; CB2's by
 // its going high (111) after low, once any input mode comes. An output mode clears the flag.

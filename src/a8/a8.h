@@ -323,8 +323,13 @@ bool a8CartPage(const struct A8* a, uint16_t address, const uint8_t** at);
 // An access to $D500-$D5FF
 void a8CartControl(struct A8* a, uint16_t address, uint8_t value);
 // A read of $D500-$D5FF: the board's register, or 0xFF where it has none
-bool a8PiaIrq(const struct A8* a);
 uint8_t a8CartControlRead(struct A8* a, uint16_t address);
+
+// Whether the PIA pulls the interrupt line: a port's CA2/CB2 flag (bit 6) set by an input mode
+// with its interrupt enabled (bit 3)
+static inline bool a8PiaIrq(const struct A8* a) {
+	return (a->pia.pactl & 0x68) == 0x48 || (a->pia.pbctl & 0x68) == 0x48;
+}
 
 // pixels.c: colour clocks with no player or missile on them, two pixels each, from their registers
 // (1-8) and the colours of registers 0-8
