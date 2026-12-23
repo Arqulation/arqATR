@@ -53,60 +53,67 @@ static uint8_t spriteStep(struct Gtia* g, int x) {
 	return out;
 }
 
-// Where the players and missiles start, one bit per colour clock: on a clock that isn't one of
-// these, with every shift register empty, spriteStep changes nothing. Made again when an HPOS
-// changes.
-static const struct A8Starts* startsOf(struct A8* a) {
-	const struct Gtia* g = &a->gtia;
-	struct A8Starts* s = &a->starts;
-	_Static_assert(offsetof(struct Gtia, hposm) == offsetof(struct Gtia, hposp) + 4, "HPOS together");
-	if (!a->startsMade || memcmp(a->startsFrom, g->hposp, 8)) {
-		a->startsMade = true;
-		memcpy(a->startsFrom, g->hposp, 8);
-		memset(s, 0, sizeof(*s));
-		for (int i = 0; i < 4; i++) {
-			s->at[g->hposp[i] >> 6] |= 1ull << (g->hposp[i] & 63);
-			s->at[g->hposm[i] >> 6] |= 1ull << (g->hposm[i] & 63);
+// spriteStep over the colour clocks from to to, one object at a time (each object's shifter goes
+// its own way, and GTIA's registers hold still through the stretch), its bits or'd into out[x]
+// when out is given: the same bits and shifters as spriteStep clock by clock
+static void spriteSpan(struct Gtia* g, int from, int to, uint8_t* out) {
+	static const uint8_t next[4][4] = { { 0, 0, 0, 0 }, { 1, 0, 1, 0 }, { 0, 2, 2, 0 }, { 1, 2, 3, 0 } };
+	for (int i = 0; i < 8; i++) {
+		int const pos = i < 4 ? g->hposp[i] : g->hposm[i - 4];
+		uint8_t shift = g->shift[i], state = g->shiftState[i];
+		if (!shift && (pos < from || pos >= to)) {
+			continue;
 		}
+		uint8_t const graf = i < 4 ? g->grafp[i] : (uint8_t) ((g->grafm >> ((i - 4) * 2) & 3) << 6);
+		const uint8_t* const step = next[i < 4 ? g->sizep[i] & 3 : g->sizem >> ((i - 4) * 2) & 3];
+		for (int x = from; x < to; x++) {
+			if (!shift && x != pos) {
+				if (pos <= x || pos >= to) {
+					break;
+				}
+				x = pos;
+			}
+			if (x == pos) {
+				if (state) {
+					state = 0;
+					shift <<= 1;
+				}
+				shift |= graf;
+			}
+			if (out) {
+				out[x] |= (uint8_t) ((shift >> 7) << i);
+			}
+			state = step[state];
+			if (!state) {
+				shift <<= 1;
+			}
+		}
+		g->shift[i] = shift;
+		g->shiftState[i] = state;
 	}
-	return s;
-}
-
-// The first clock from x (before to) where an object starts
-static inline int nextStart(const struct A8Starts* s, int x, int to) {
-	for (int w = x >> 6; w < 4 && w << 6 < to; w++) {
-		uint64_t bits = s->at[w];
-		if (w == x >> 6) {
-			bits &= ~0ull << (x & 63);
-		}
-		if (bits) {
-			int at = (w << 6) + __builtin_ctzll(bits);
-			return at < to ? at : to;
-		}
-	}
-	return to;
-}
-
-static inline bool shiftersIdle(const struct Gtia* g, const struct A8Starts* s, int x) {
-	uint64_t shifting;
-	memcpy(&shifting, g->shift, sizeof(shifting));
-	return !shifting && !(s->at[(x >> 6) & 3] >> (x & 63) & 1);
 }
 
 // Runs the players' and missiles' shifters on to a colour clock of the line without drawing
 static void spritesTo(struct A8* a, int clock) {
-	const struct A8Starts* starts = startsOf(a);
-	while (a->spriteClock < clock) {
-		uint64_t shifting;
-		memcpy(&shifting, a->gtia.shift, sizeof(shifting));
-		if (!shifting) {
-			a->spriteClock = nextStart(starts, a->spriteClock, clock);
-			if (a->spriteClock >= clock) {
-				break;
-			}
-		}
-		spriteStep(&a->gtia, a->spriteClock++);
+	if (a->spriteClock < clock) {
+		spriteSpan(&a->gtia, a->spriteClock, clock, NULL);
+		a->spriteClock = clock;
 	}
+}
+
+// The first clock from x (before to) where out has an object
+static inline int nextObject(const uint8_t* out, int x, int to) {
+	for (; x + 8 <= to; x += 8) {
+		uint64_t eight;
+		memcpy(&eight, out + x, sizeof(eight));
+		if (eight) {
+			return x + (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? __builtin_ctzll(eight) : __builtin_clzll(eight)) / 8;
+		}
+	}
+	while (x < to && !out[x]) {
+		x++;
+	}
+	return x;
 }
 
 // Draws colour clocks from to to of the line with GTIA's registers as they are now
@@ -125,11 +132,14 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	// resolution when PRIOR leaves it, each pair of bits picking PF0-PF3
 	bool pseudo = a->pseudoE && !(g->prior & 0xC0) && pf->hiresLine;
 	bool hires = pf->hiresLine && !pseudo;
-	const struct A8Starts* starts = startsOf(a);
+	// The players' and missiles' bits for each clock of the stretch
+	uint8_t objs[LINE_END_CLOCK + 8];
+	memset(objs + from, 0, (size_t) (to - from));
+	spriteSpan(g, from, to, objs);
 	// Without a player or missile on a clock, nothing collides and an ordinary line's pixel is its
 	// playfield colour
 	bool plain = !(g->prior & 0xC0) && !hires;
-	// A stretch with no object shifting or starting, on a plain line, is its playfield's colours
+	// A stretch with no object showing, on a plain line, is its playfield's colours
 	uint32_t pixel[9], lit[9], value[16];
 	if (!pseudo) {
 		for (int r = 0; r < 9; r++) {
@@ -152,11 +162,9 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 	}
 	for (int x = from; x < to; x++) {
 		if (!pseudo) {
-			uint64_t shifting;
-			memcpy(&shifting, g->shift, sizeof(shifting));
-			if (!shifting) {
+			if (!objs[x]) {
 				// No object here: no collisions, and the playfield's own colours
-				int stop = nextStart(starts, x, to);
+				int stop = nextObject(objs, x, to);
 				if (out) {
 					uint32_t* o = out + (x - LEFT_CLOCK) * 2;
 					if (plain && x == LEFT_CLOCK && stop == LINE_END_CLOCK) {
@@ -193,7 +201,7 @@ static void drawRange(struct A8* a, const struct Playfield* pf, int from, int to
 		if (pseudo && reg == COLPF2) {
 			reg = (uint8_t) (COLPF0 + (pf->hires[x] & 3));
 		}
-		uint8_t objects4 = shiftersIdle(g, starts, x) ? 0 : spriteStep(g, x);
+		uint8_t objects4 = objs[x];
 		if (!objects4 && plain) {
 			if (out) {
 				out[(x - LEFT_CLOCK) * 2] = out[(x - LEFT_CLOCK) * 2 + 1] = a->colors[g->color[reg]];

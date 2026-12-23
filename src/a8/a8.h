@@ -278,13 +278,6 @@ struct A8 {
 	bool lineKept[A8_HEIGHT];
 	uint8_t lineRegs[A8_HEIGHT][A8_WIDTH / 2];
 	uint32_t lineColours[A8_HEIGHT][9];
-	// Where the players and missiles start, one bit per colour clock, and the HPOS registers it was
-	// made from
-	struct A8Starts {
-		uint64_t at[4];
-	} starts;
-	uint8_t startsFrom[8];
-	bool startsMade;
 	// Which of cycles 107-113 come after a playfield fetch, bit c - 107
 	uint8_t lateFetch;
 };
