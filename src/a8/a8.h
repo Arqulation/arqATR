@@ -27,7 +27,7 @@ enum {
 enum { A8_START = 1, A8_SELECT = 2, A8_OPTION = 4, A8_RESET = 8, A8_BREAK = 16 };
 enum { A8_KEY_DOWN = 0x100, A8_KEY_SHIFT = 0x40, A8_KEY_CONTROL = 0x80 };
 
-enum { A8_WIDTH = 384, A8_HEIGHT = 240, A8_FIRST_LINE = 8, A8_DMA_LINES = 4 };
+enum { A8_WIDTH = 384, A8_HEIGHT = 240, A8_FIRST_LINE = 8, A8_DMA_LINES = 16 };
 
 // A scan line's playfield, as ANTIC makes it: for each colour clock the colour register it shows
 // (COLBK for none) and, for the one-bit high resolution modes, the two half-clock pixels
