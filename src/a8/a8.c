@@ -402,8 +402,8 @@ static int rowFetch(struct A8* a) {
 		uint16_t at = (uint16_t) ((n->scan & 0xF000) | ((n->scan + i) & 0xFFF));
 		int run = 0x100 - (at & 0xFF);
 		run = run < n->rowBytes - i ? run : n->rowBytes - i;
-		const uint8_t* page = a->page[at >> 8];
-		if (page && !(a->computer && at >= 0x4000 && at < 0x8000)) {
+		const uint8_t* page = a->anticPage[at >> 8];
+		if (page) {
 			memcpy(n->row + i, page + (at & 0xFF), (size_t) run);
 		} else {
 			for (int k = 0; k < run; k++) {
@@ -1749,12 +1749,12 @@ static inline uint8_t peek(struct A8* a, uint16_t address) {
 }
 
 static inline uint8_t anticRead(struct A8* a, uint16_t address) {
+	// ANTIC sees what the CPU does but in $4000-$7FFF (the XE's banks, the XL's self test)
+	const uint8_t* page = a->anticPage[address >> 8];
+	if (page) {
+		return page[address & 0xFF];
+	}
 	if (a->computer) {
-		// ANTIC sees what the CPU does but in $4000-$7FFF (the XE's banks, the XL's self test)
-		const uint8_t* page = a->page[address >> 8];
-		if (page && !(address >= 0x4000 && address < 0x8000)) {
-			return page[address & 0xFF];
-		}
 		return address >= 0xD000 && address < 0xD800 ? 0xFF : peekComputer(a, address, true);
 	}
 	return peek(a, address);
@@ -1903,13 +1903,14 @@ static void piaWrite(struct A8* a, uint16_t address, uint8_t value) {
 }
 
 static void pages(struct A8* a);
+static void pagesIn(struct A8* a, int from, int to);
 
 static void switch40k(struct A8* a, uint16_t address) {
 	// Two banked 4K windows, each with its four hotspots
 	if ((address & 0xE000) == 0x4000 && (address & 0xFFF) >= 0xFF6 && (address & 0xFFF) <= 0xFF9) {
 		int window = address >> 12 & 1;
 		a->map[window] = a->base40k + (window ? 0x4000 : 0) + ((address & 0xFFF) - 0xFF6) * 0x1000;
-		pages(a);
+		pagesIn(a, 0x40, 0xC0);
 	}
 }
 
@@ -2005,19 +2006,36 @@ static const uint8_t* pageAt(struct A8* a, int page) {
 
 static void jitMapAt(struct A8* a, unsigned chunk);
 
-static void pages(struct A8* a) {
-	for (int i = 0; i < 256; i++) {
+// What ANTIC reads in a page: the CPU's page, but in $4000-$7FFF on the computers its own view
+// (the XE's banks by ANTIC's bit, the XL's self test as the CPU sees it)
+static const uint8_t* anticPageAt(struct A8* a, int page) {
+	if (!a->computer || page < 0x40 || page >= 0x80) {
+		return a->page[page];
+	}
+	if (page >= 0x50 && page < 0x58 && a->xl && (portB(a) & 0x81) == 0x01) {
+		return &a->os[0x1000 + ((page << 8) - 0x5000)];
+	}
+	return ramAt(a, (uint16_t) (page << 8), true);
+}
+
+// The page tables again for pages from to to, which are all a change can have moved
+static void pagesIn(struct A8* a, int from, int to) {
+	for (int i = from; i < to; i++) {
 		const uint8_t* page = pageAt(a, i);
-		if (page == a->page[i]) {
-			continue;
-		}
-		a->page[i] = page;
-		if (a->jit) {
-			for (unsigned k = 0; k < 0x100 >> JIT_CHUNK_SHIFT; k++) {
-				jitMapAt(a, ((unsigned) i << 8 >> JIT_CHUNK_SHIFT) + k);
+		if (page != a->page[i]) {
+			a->page[i] = page;
+			if (a->jit) {
+				for (unsigned k = 0; k < 0x100 >> JIT_CHUNK_SHIFT; k++) {
+					jitMapAt(a, ((unsigned) i << 8 >> JIT_CHUNK_SHIFT) + k);
+				}
 			}
 		}
+		a->anticPage[i] = anticPageAt(a, i);
 	}
+}
+
+static void pages(struct A8* a) {
+	pagesIn(a, 0, 256);
 }
 
 // Whether an address is the I/O chips', which may change what calmCycles counted on
@@ -2117,16 +2135,21 @@ static void computerWrite(struct A8* a, uint16_t address, uint8_t value) {
 		}
 		sound(a);
 		break;
-	case 0xD3:
+	case 0xD3: {
+		// Only PORTB moves memory: the XL/XE's OS ROM, BASIC, self test and the XE's banks
+		uint8_t const before = portB(a);
 		piaWrite(a, address, value);
-		pages(a);
+		if (portB(a) != before) {
+			pagesIn(a, 0x40, 0x100);
+		}
 		break;
+	}
 	case 0xD4:
 		anticWrite(a, address, value);
 		break;
 	case 0xD5:
 		a8CartControl(a, address, value);
-		pages(a);
+		pagesIn(a, 0x80, 0xC0);
 		break;
 	}
 }

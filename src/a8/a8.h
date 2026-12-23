@@ -259,6 +259,9 @@ struct A8 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	// What ANTIC reads in each page, NULL where it isn't plain memory: the CPU's page, but for
+	// $4000-$7FFF on the XL/XE, where ANTIC has its own bank bit
+	const uint8_t* anticPage[256];
 	// The picture, which each frame draws again
 	uint32_t pixels[A8_WIDTH * A8_HEIGHT];
 	// The disk in no drive (the game's while the save disk is in drive 1), and a message for the
