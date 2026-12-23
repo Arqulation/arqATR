@@ -115,16 +115,6 @@ static bool fastChannel(const struct Pokey* p, int i) {
 	return i == 0 ? p->audctl & AUDCTL_CH1_FAST : i == 2 ? p->audctl & AUDCTL_CH3_FAST : false;
 }
 
-// Whether nothing can hear or see a channel's counter run out: no volume, no interrupt, and none of
-// the high-pass filter, the serial clock or two-tone taking its borrows
-static bool unheard(const struct Pokey* p, int i) {
-	static const uint8_t irq[4] = { 0x01, 0x02, 0x00, 0x04 };
-	uint8_t clock = p->skctl & 0x60;
-	return !(p->audc[i] & 15) && !(irq[i] & p->irqen) && !(i == 2 && (p->audctl & AUDCTL_HP1))
-		&& !(i == 3 && (p->audctl & AUDCTL_HP2)) && !((p->skctl & 8) && i < 2)
-		&& !(p->serialBaud && ((i == 1 && clock == 0x60) || (i == 3 && (clock == 0x20 || clock == 0x40))));
-}
-
 static bool counting(const struct Pokey* p, int i) {
 	bool joinedHigh = (i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34));
 	return !joinedHigh && !(i >= 2 && (p->skctl & 0x10));
@@ -199,29 +189,29 @@ static uint32_t jump(uint32_t v, uint32_t steps, const uint32_t* seq, const uint
 	return i == STUCK ? v : seq[(i + steps % period) % period];
 }
 
-// A channel nothing hears (with its partner, if joined) doesn't end quiet cycles: it runs out unseen,
-// and pay() works out where it got to, its output flip-flop included
-static bool lazy(const struct Pokey* p, int i) {
-	if (!unheard(p, i) || (i >= 2 && (p->skctl & 0x10))) {
-		return false;
-	}
-	return !(p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34)) || unheard(p, i ^ 1);
-}
-
-// The low channel of a joined pair nothing hears but for its borrows into the high one: it runs
-// unseen too, carrying into the high counter
-static bool carrying(const struct Pokey* p, int i) {
-	return !(i & 1) && (p->audctl & (i < 2 ? AUDCTL_JOIN_12 : AUDCTL_JOIN_34)) && (p->skctl & 3)
-		&& !(i >= 2 && (p->skctl & 0x10)) && unheard(p, i) && !unheard(p, i + 1);
-}
-
-// The lazy channels (bits 0-3) and the carrying ones (bits 4-7)
+// The lazy channels (bits 0-3) and the carrying ones (bits 4-7), one bit per channel at once.
+// A channel is unheard when nothing can hear or see its counter run out: no volume, no interrupt,
+// and none of the high-pass filter, the serial clock or two-tone taking its borrows. A lazy one is
+// unheard (with its partner, if joined) and doesn't end quiet cycles: it runs out unseen, and pay()
+// works out where it got to, its output flip-flop included. A carrying one is the low channel of a
+// joined pair nothing hears but for its borrows into the high one: it runs unseen too, carrying
+// into the high counter. Asynchronous receive holds channels 3 and 4, so neither is ever either.
 static uint8_t lazyChannels(const struct Pokey* p) {
-	uint8_t mask = 0;
-	for (int i = 0; i < 4; i++) {
-		mask |= (uint8_t) (lazy(p, i) << i | carrying(p, i) << (i + 4));
+	unsigned heard = (p->audc[0] & 15 ? 1u : 0u) | (p->audc[1] & 15 ? 2u : 0u) | (p->audc[2] & 15 ? 4u : 0u)
+		| (p->audc[3] & 15 ? 8u : 0u);
+	heard |= (p->irqen & 3) | (p->irqen & 4) << 1;
+	heard |= (p->audctl & AUDCTL_HP1 ? 4u : 0u) | (p->audctl & AUDCTL_HP2 ? 8u : 0u);
+	heard |= p->skctl & 8 ? 3u : 0u;
+	if (p->serialBaud) {
+		unsigned const clock = p->skctl & 0x60;
+		heard |= (clock == 0x60 ? 2u : 0u) | (clock == 0x20 || clock == 0x40 ? 8u : 0u);
 	}
-	return mask;
+	unsigned const unheard = ~heard & 15, held = p->skctl & 0x10 ? 12u : 0u;
+	unsigned const joined = (p->audctl & AUDCTL_JOIN_12 ? 3u : 0u) | (p->audctl & AUDCTL_JOIN_34 ? 12u : 0u);
+	unsigned const partner = (unheard & 5) << 1 | (unheard & 10) >> 1;
+	unsigned const lazy = unheard & ~held & (~joined | partner) & 15;
+	unsigned const carrying = p->skctl & 3 ? unheard & ~held & joined & ~unheard >> 1 & 5 : 0;
+	return (uint8_t) (lazy | carrying << 4);
 }
 
 // The owed cycles as the lazy channels see them: the generators and the base clock's divider as
