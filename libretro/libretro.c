@@ -499,8 +499,8 @@ static void describeInput(void) {
 		PAD(0), D(0, B, "Fire"), D(0, A, "Second button (Genesis pad)"), D(0, START, "Reset"), D(0, SELECT, "Select"),
 		D(0, L, "Left difficulty A/B"), D(0, R, "Right difficulty A/B"), D(0, L2, "Colour / B&W"),
 		PAD(1), D(1, B, "Fire"), D(1, A, "Second button (Genesis pad)"),
-		D(2, B, "Fire (paddle)"),
-		D(3, B, "Fire (paddle)"),
+		D(2, LEFT, "Left"), D(2, RIGHT, "Right"), D(2, B, "Fire (paddle)"), D(2, A, "Fire (paddle)"),
+		D(3, LEFT, "Left"), D(3, RIGHT, "Right"), D(3, B, "Fire (paddle)"), D(3, A, "Fire (paddle)"),
 		{ 0, 0, 0, 0, NULL },
 	};
 #define A52(port) PAD(port), D(port, B, "Bottom fire"), D(port, A, "Top fire"), D(port, START, "Start"), \
@@ -521,7 +521,8 @@ static void describeInput(void) {
 	static const struct retro_input_descriptor a8[] = {
 		PAD(0), D(0, B, "Fire"), D(0, A, "Fire"), D(0, START, "Start"), D(0, SELECT, "Select"), D(0, X, "Option"),
 		D(0, Y, "Space"), D(0, R, "Return"), D(0, L2, "Reset"),
-		PAD(1), D(1, B, "Fire"), PAD(2), D(2, B, "Fire"), PAD(3), D(3, B, "Fire"), { 0, 0, 0, 0, NULL },
+		PAD(1), D(1, B, "Fire"), D(1, A, "Fire"), PAD(2), D(2, B, "Fire"), D(2, A, "Fire"),
+		PAD(3), D(3, B, "Fire"), D(3, A, "Fire"), { 0, 0, 0, 0, NULL },
 	};
 	const struct retro_input_descriptor* list[] = { a26, a52, a78, lynx, a8 };
 	// Then the left sticks by what they do
