@@ -5,6 +5,7 @@
 #include "files.h"
 #include "libretro.h"
 #include "options.h"
+#include "stickdpad.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -58,7 +59,7 @@ static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
 static struct retro_core_option_v2_category optionCategories[] = {
 	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
-	{ "input", "Input", "What is plugged into the 2600's ports, how the paddles turn, and the Lynx's ComLynx cable." },
+	{ "input", "Input", "What is plugged into the 2600's ports, how the paddles turn, the left stick, and the Lynx's ComLynx cable." },
 	{ "media", "Media and Saves", "The cartridge in the slot, and the 7800's High Score Cart." },
 	{ NULL, NULL, NULL },
 };
@@ -85,6 +86,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
+	{ "arq_atr_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick. Paddles, the driving controller and the 5200's stick use it either way.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies on Restart.",
 		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
 	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
@@ -460,24 +463,49 @@ static void applyCheats(void) {
 	}
 }
 
+// What each player's left stick does, as the frontend was last told
+enum StickUse { STICK_NOTHING, STICK_DPAD, STICK_PADDLE, STICK_WHEEL, STICK_ANALOG };
+static enum StickUse stickUse[4];
+
+// Works out what each player's left stick does now
+static void findStickUse(enum StickUse use[4]) {
+	enum StickUse const dpad = optionIs(environ_cb, "arq_atr_left_stick_dpad", "disabled") ? STICK_NOTHING : STICK_DPAD;
+	for (int i = 0; i < 4; i++) {
+		use[i] = core->system == ATR_5200 ? STICK_ANALOG
+			: core->system == ATR_800 ? (core->device(console, i) == ATR_PADDLES ? STICK_PADDLE : dpad)
+			: core->system != ATR_2600 && i < 2 ? dpad : STICK_NOTHING;
+	}
+	if (core->system == ATR_2600) {
+		// Players go to the ports in order, as in read2600
+		int player = 0;
+		for (int port = 0; port < 2; port++) {
+			switch (core->device(console, port)) {
+			case ATR_PADDLES:
+				use[player++] = STICK_PADDLE;
+				use[player++] = STICK_PADDLE;
+				break;
+			case ATR_DRIVING: use[player++] = STICK_WHEEL; break;
+			case ATR_KEYPAD: use[player++] = STICK_NOTHING; break;
+			default: use[player++] = dpad; break;
+			}
+		}
+	}
+}
+
 static void describeInput(void) {
 #define D(port, id, text) { port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_##id, text }
 #define PAD(port) D(port, UP, "Up"), D(port, DOWN, "Down"), D(port, LEFT, "Left"), D(port, RIGHT, "Right")
 	static const struct retro_input_descriptor a26[] = {
 		PAD(0), D(0, B, "Fire"), D(0, A, "Second button (Genesis pad)"), D(0, START, "Reset"), D(0, SELECT, "Select"),
 		D(0, L, "Left difficulty A/B"), D(0, R, "Right difficulty A/B"), D(0, L2, "Colour / B&W"),
-		{ 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Paddle / wheel" },
 		PAD(1), D(1, B, "Fire"), D(1, A, "Second button (Genesis pad)"),
-		{ 1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Paddle / wheel" },
-		D(2, B, "Fire (paddle)"), { 2, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Paddle" },
-		D(3, B, "Fire (paddle)"), { 3, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Paddle" },
+		D(2, B, "Fire (paddle)"),
+		D(3, B, "Fire (paddle)"),
 		{ 0, 0, 0, 0, NULL },
 	};
 #define A52(port) PAD(port), D(port, B, "Bottom fire"), D(port, A, "Top fire"), D(port, START, "Start"), \
 	D(port, SELECT, "Pause"), D(port, R3, "Reset"), D(port, X, "*"), D(port, Y, "#"), D(port, L, "1"), \
-	D(port, R, "2"), D(port, L2, "3"), D(port, R2, "0"), \
-	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick X" }, \
-	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stick Y" }
+	D(port, R, "2"), D(port, L2, "3"), D(port, R2, "0")
 	static const struct retro_input_descriptor a52[] = { A52(0), A52(1), A52(2), A52(3), { 0, 0, 0, 0, NULL } };
 	static const struct retro_input_descriptor a78[] = {
 		PAD(0), D(0, B, "Left button"), D(0, A, "Right button"), D(0, START, "Reset"), D(0, SELECT, "Select"),
@@ -496,7 +524,26 @@ static void describeInput(void) {
 		PAD(1), D(1, B, "Fire"), PAD(2), D(2, B, "Fire"), PAD(3), D(3, B, "Fire"), { 0, 0, 0, 0, NULL },
 	};
 	const struct retro_input_descriptor* list[] = { a26, a52, a78, lynx, a8 };
-	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*) list[core->system]);
+	// Then the left sticks by what they do
+	static const char* const names[][2] = {
+		[STICK_DPAD] = { "Left / Right", "Up / Down" }, [STICK_PADDLE] = { "Paddle", NULL },
+		[STICK_WHEEL] = { "Wheel", NULL }, [STICK_ANALOG] = { "Stick X", "Stick Y" },
+	};
+	static struct retro_input_descriptor all[80];
+	size_t count = 0;
+	for (const struct retro_input_descriptor* from = list[core->system]; from->description; from++) {
+		all[count++] = *from;
+	}
+	for (unsigned port = 0; port < 4; port++) {
+		for (unsigned id = RETRO_DEVICE_ID_ANALOG_X; id <= RETRO_DEVICE_ID_ANALOG_Y; id++) {
+			if (names[stickUse[port]][id]) {
+				all[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, id,
+					names[stickUse[port]][id] };
+			}
+		}
+	}
+	all[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, all);
 #undef D
 #undef PAD
 #undef A52
@@ -616,10 +663,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 	switches = 0;
 	memset(held, 0, sizeof(held));
 	memset(paddle, 0, sizeof(paddle));
-	describeInput();
 	describeMemory();
 	cheatCount = 0;
 	plugPorts();
+	findStickUse(stickUse);
+	describeInput();
 	offerDisks();
 	return true;
 }
@@ -665,9 +713,13 @@ static bool key(unsigned k) {
 	return input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k) != 0;
 }
 
+// The D-pad's directions, and the left stick's where it stands for the D-pad
 static uint32_t stick(unsigned port, uint32_t up, uint32_t down, uint32_t left, uint32_t right) {
-	return (button(port, RETRO_DEVICE_ID_JOYPAD_UP) ? up : 0) | (button(port, RETRO_DEVICE_ID_JOYPAD_DOWN) ? down : 0)
-		| (button(port, RETRO_DEVICE_ID_JOYPAD_LEFT) ? left : 0) | (button(port, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? right : 0);
+	unsigned const held = stickUse[port] == STICK_DPAD ? stickDpadHeld(input_state_cb, port) : 0;
+	return (held & 1u << RETRO_DEVICE_ID_JOYPAD_UP || button(port, RETRO_DEVICE_ID_JOYPAD_UP) ? up : 0)
+		| (held & 1u << RETRO_DEVICE_ID_JOYPAD_DOWN || button(port, RETRO_DEVICE_ID_JOYPAD_DOWN) ? down : 0)
+		| (held & 1u << RETRO_DEVICE_ID_JOYPAD_LEFT || button(port, RETRO_DEVICE_ID_JOYPAD_LEFT) ? left : 0)
+		| (held & 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT || button(port, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? right : 0);
 }
 
 // A keypad's twelve keys from the keyboard (1 2 3, 4 5 6, 7 8 9, * 0 #), as bits from the first
@@ -744,7 +796,7 @@ static void read2600(struct AtrInput* in) {
 		}
 		p->buttons = stick(player, UP, DOWN, LEFT, RIGHT) | (button(player, RETRO_DEVICE_ID_JOYPAD_B) ? FIRE : 0)
 			| (button(player, RETRO_DEVICE_ID_JOYPAD_A) ? (d == ATR_GENESIS ? FIRE_B : FIRE) : 0);
-		p->x = axis(player, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
+		p->x = d == ATR_DRIVING ? axis(player, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) : 0;
 		if (d == ATR_KEYPAD) {
 			p->buttons |= keypad(keys[port]) * A26_KEY;
 		}
@@ -820,6 +872,7 @@ static void read800(struct AtrInput* in) {
 	for (unsigned port = 0; port < 4; port++) {
 		in->port[port].buttons = stick(port, UP, DOWN, LEFT, RIGHT)
 			| (button(port, RETRO_DEVICE_ID_JOYPAD_B) || button(port, RETRO_DEVICE_ID_JOYPAD_A) ? FIRE : 0);
+		// A paddle's knob, for every game: one in BASIC may read it unnoticed
 		in->port[port].x = axis(port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
 	}
 	in->console = (button(0, RETRO_DEVICE_ID_JOYPAD_START) || key(RETROK_F4) ? A8C_START : 0)
@@ -864,6 +917,13 @@ void retro_run(void) {
 	atrMode = optionIs(environ_cb, "arq_atr_mode", "Exact") ? ATR_EXACT
 		: optionIs(environ_cb, "arq_atr_mode", "Balanced") ? ATR_BALANCED : ATR_FAST;
 	input_poll_cb();
+	// Looked at each frame: an option, a device plugged in or a loaded state may change it
+	enum StickUse use[4];
+	findStickUse(use);
+	if (memcmp(use, stickUse, sizeof(use))) {
+		memcpy(stickUse, use, sizeof(use));
+		describeInput();
+	}
 	struct AtrInput in;
 	memset(&in, 0, sizeof(in));
 	for (int p = 0; p < 4; p++) {

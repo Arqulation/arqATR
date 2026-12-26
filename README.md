@@ -42,6 +42,9 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 | L2 / R2 | colour / B&W | `3` / `0` | | |
 | R3 | | Reset | | |
 
+- **Left stick:** it presses the D-pad too, on every console and the computers; the "Left Stick as D-Pad"
+  option turns that off. Paddles, the driving controller and the 5200's own analog stick keep it for
+  themselves.
 - **2600 paddles:** each player turns one paddle with the left stick, the D-pad or the mouse. A pair
   takes two players: players 1 and 2 on the left port. The "2600 paddles" option can instead make
   the stick's position the knob's.
@@ -50,8 +53,10 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   - 2600 left keypad: `1 2 3 / Q W E / A S D / Z X C`.
   - 2600 right keypad: `8 9 0 / I O P / K L ; / , . /`.
   - 5200 keypad: `1`-`0`, with `-` for `*` and `=` for `#`. F4 is Start and F3 is Pause.
-- **400/800/XL/XE:** the RetroPads are joysticks 1-4 (B or A to fire). Start, Select and X are
-  the console's Start, Select and Option keys (F4, F3, F2 on the keyboard), L2 or F5 is Reset, F7
+- **400/800/XL/XE:** the RetroPads are joysticks 1-4 (B or A to fire). In a cartridge or
+  program of 16K or less whose code reads paddles, the left stick is the paddle and the D-pad's left
+  and right its trigger; for any other paddle game, turn "Left Stick as D-Pad" off. Start, Select and X
+  are the console's Start, Select and Option keys (F4, F3, F2 on the keyboard), L2 or F5 is Reset, F7
   Break, Y the space bar and R Return; the host keyboard is the Atari's (arrows are control with
   `- = + *`, F1 Help, \` the inverse key). The system folder needs `ATARIXL.ROM` (or `ATARIOSB.ROM`
   for the 800) and, for BASIC, `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go
@@ -66,8 +71,8 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   after `-` leaves the rest blank. With "Built-in, with the owner's name", a blank cart first asks
   for its owner's name, as Atari's does: up and right or down and left change a character, fire
   keeps it, the arrow steps back and the end mark finishes.
-- **Options:** the region, the 2600 controllers (auto by the game), the 5200 16K chip layout and the
-  7800 High Score Cart.
+- **Options:** the region, the 2600 controllers (auto by the game), the left stick as D-pad, the 5200
+  16K chip layout and the 7800 High Score Cart.
   RetroArch's port device menu can also plug a 2600 joystick, paddles, keypad, driving controller
   or Genesis pad into either jack while a game runs.
 - **Achievements and cheats:** the core gives RetroArch each console's memory map, in the layout

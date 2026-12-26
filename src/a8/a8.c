@@ -2784,6 +2784,48 @@ static void destroy(void* console);
 // What is typed to load and run a tape saved from BASIC
 static const char CLOAD[] = "CLOAD\n", RUN[] = "RUN\n";
 
+// Whether a computer's game is played with paddles: its code reads both what the OS keeps of the first
+// two paddles' positions (PADDL0-1) and of their triggers (PTRIG0-1), not far from each other. Only a
+// file of one 16K cartridge or less (and its header) is looked through: a larger one may hold many
+// programs, a disk's or a multi-game cartridge's, and one with paddles says nothing of the others. Some
+// games use the later paddles' places as memory of their own.
+static bool readsPaddles(const uint8_t* data, size_t size) {
+	enum { PADDL0 = 0x70, PTRIG0 = 0x7C, NEAR = 0x1000, MOST = 0x4010 };
+	size_t position = 0, trigger = 0;
+	for (size_t i = 0; size <= MOST && i + 3 <= size; i++) {
+		if (data[i + 2] != 2) {
+			continue;
+		}
+		bool load = false, compare = false;
+		switch (data[i]) {
+		// LDA, LDX and LDY; LDA indexed by X and Y
+		case 0xAD: case 0xAE: case 0xAC: case 0xBD: case 0xB9:
+			load = true;
+			break;
+		// SBC and CMP, plain and indexed
+		case 0xED: case 0xFD: case 0xF9: case 0xCD: case 0xDD: case 0xD9:
+			compare = true;
+			break;
+		}
+		// Kept as one more than where they are, 0 for none yet
+		if ((load || compare) && (data[i + 1] & 0xFE) == PADDL0) {
+			position = i + 1;
+		} else if (load && (data[i + 1] & 0xFE) == PTRIG0) {
+			trigger = i + 1;
+		} else {
+			continue;
+		}
+		if (position && trigger && (position > trigger ? position - trigger : trigger - position) <= NEAR) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static enum AtrDevice computerDevice(void* console, int port) {
+	return ((const struct A8*) console)->paddles ? ATR_PADDLES : ATR_JOYSTICK;
+}
+
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
 	bool old = machine && !strcmp(machine, "800");
@@ -2812,6 +2854,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 		free(a);
 		return NULL;
 	}
+	a->paddles = readsPaddles(data, size);
 	bool tape = size >= 8 && !memcmp(data, "FUJI", 4);
 	// A program file starts $FF $FF, but so can a bare cartridge image: one the
 	// size of a cartridge is a program only when its name says so
@@ -3290,5 +3333,6 @@ const struct AtrCore a52Core = {
 const struct AtrCore a8Core = {
 	.system = ATR_800, .name = "Atari 8-bit computer", .create = createComputer, .destroy = destroy,
 	.reset = reset, .run = run, .video = video, .audio = audio, .fps = fps, .stateSize = stateSize,
-	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory, .insertDisk = insertDisk, .notice = notice,
+	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory, .device = computerDevice, .insertDisk = insertDisk,
+	.notice = notice,
 };
