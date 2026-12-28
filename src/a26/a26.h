@@ -223,6 +223,8 @@ bool a26DetectSaveKey(const uint8_t* rom, size_t size);
 // The board whose music the TIA samples
 enum { A26_SCHEME_DPC = 19, A26_SCHEME_DPCP = 24, A26_SCHEME_CDF = 25 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
+// The memory of the board's that a state leaves out, the cartridge `at` bytes into the console
+int a26CartStateHoles(const struct A26Cart* c, size_t at, struct StateHole holes[2]);
 // A board from a save state: false if it is another game's
 bool a26CartLoaded(struct A26Cart* c, const struct A26Cart* live);
 void a26CartReset(struct A26* a);

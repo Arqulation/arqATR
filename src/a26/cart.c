@@ -446,11 +446,16 @@ static bool cdfGuarded(const struct Thumb* t, uint32_t offset) {
 	}
 }
 
+// The Harmony's RAM as the board's ARM sees it
+static uint32_t cdfRamSize(const struct A26Cart* c) {
+	return c->size >= 262144 ? 32768 : c->size >= 65536 ? 16384 : 8192;
+}
+
 // The game's C: CDF's at $808 with its stack at the top of 8K, CDFJ+'s where its header says
 static void cdfCall(struct A26Cart* c) {
 	struct Thumb t = {
 		.rom = c->rom, .romSize = c->size, .ram = c->harmonyRam,
-		.ramSize = c->size >= 262144 ? 32768 : c->size >= 65536 ? 16384 : 8192,
+		.ramSize = cdfRamSize(c),
 		.armRoutine = cdfArmRoutine, .guarded = cdfGuarded, .board = c
 	};
 	uint32_t start = 0x808, lr = 0x800, sp = 0x40001FFC;
@@ -1515,6 +1520,23 @@ int a26CartSound(struct A26* a, uint32_t frameClock) {
 	// Each access's three TIA clocks see the oscillator as it was before the access
 	a26CartSync(a, a->dpcHold ? a->accesses : a->dpcBase + (frameClock - a->dpcClockStart) / 3);
 	return dpcMusicLevel(&a->cart);
+}
+
+int a26CartStateHoles(const struct A26Cart* c, size_t at, struct StateHole holes[2]) {
+	int count = 0;
+	// The Supercharger's RAM and ROM
+	if (c->scheme != B_AR) {
+		holes[count].at = at + offsetof(struct A26Cart, arRam);
+		holes[count++].size = sizeof(c->arRam) + sizeof(c->arRom);
+	}
+	// The Harmony's RAM, as far as the board has it: CDFJ+ takes the CPU's writes to all of it
+	size_t const harmony = c->scheme == B_DPCP ? 8192
+		: c->scheme != B_CDF ? 0 : c->cdfKind == CDFJ_PLUS ? sizeof(c->harmonyRam) : cdfRamSize(c);
+	if (harmony < sizeof(c->harmonyRam)) {
+		holes[count].at = at + offsetof(struct A26Cart, harmonyRam) + harmony;
+		holes[count++].size = sizeof(c->harmonyRam) - harmony;
+	}
+	return count;
 }
 
 bool a26CartLoaded(struct A26Cart* c, const struct A26Cart* live) {

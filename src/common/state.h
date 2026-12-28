@@ -5,6 +5,7 @@
 #define ARQ_ATR_STATE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -39,5 +40,42 @@
 			(v) = (hi); \
 		} \
 	} while (0)
+
+// What a state leaves out of the start of a console's struct: memory the game's board doesn't have,
+// and what is made again before it is read. Holes come in the order they lie in the struct.
+struct StateHole {
+	size_t at, size;
+};
+
+// The bytes of a state: the struct's first `whole` bytes less the holes
+static inline size_t stateKeptSize(size_t whole, const struct StateHole* holes, int count) {
+	for (int i = 0; i < count; i++) {
+		whole -= holes[i].size;
+	}
+	return whole;
+}
+
+static inline void stateKeptSave(uint8_t* state, const void* console, size_t whole, const struct StateHole* holes,
+	int count) {
+	size_t from = 0;
+	for (int i = 0; i <= count; i++) {
+		size_t const to = i < count ? holes[i].at : whole;
+		memcpy(state, (const uint8_t*) console + from, to - from);
+		state += to - from;
+		from = i < count ? to + holes[i].size : whole;
+	}
+}
+
+// Into a struct whose holes already hold what they should
+static inline void stateKeptLoad(void* console, const uint8_t* state, size_t whole, const struct StateHole* holes,
+	int count) {
+	size_t from = 0;
+	for (int i = 0; i <= count; i++) {
+		size_t const to = i < count ? holes[i].at : whole;
+		memcpy((uint8_t*) console + from, state, to - from);
+		state += to - from;
+		from = i < count ? to + holes[i].size : whole;
+	}
+}
 
 #endif
