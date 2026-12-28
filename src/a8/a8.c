@@ -1971,6 +1971,38 @@ static void switch40k(struct A8* a, uint16_t address) {
 	}
 }
 
+// The 5200's Super Cart: 64K to 512K in 32K banks at $4000
+static void mapSuper(struct A8* a) {
+	uint32_t bank = a->cartBank % (a->romSize / 0x8000);
+	for (int i = 0; i < 8; i++) {
+		a->map[i] = bank * 0x8000 + (uint32_t) i * 0x1000;
+	}
+}
+
+// $BFCx and $BFDx set two bits each of the bank by their address, $BFEx and $BFFx pick the last
+static void switchSuper(struct A8* a, uint16_t address) {
+	if ((address & 0xFFC0) != 0xBFC0) {
+		return;
+	}
+	uint8_t bank = a->cartBank;
+	switch (address & 0x30) {
+	case 0x00:
+		bank = (uint8_t) ((bank & 0x03) | (address & 0x0C));
+		break;
+	case 0x10:
+		bank = (uint8_t) ((bank & 0x0C) | (address & 0x0C) >> 2);
+		break;
+	default:
+		bank = 0x0F;
+	}
+	bank = (uint8_t) (bank & (a->romSize / 0x8000 - 1));
+	if (bank != a->cartBank) {
+		a->cartBank = bank;
+		mapSuper(a);
+		pagesIn(a, 0x40, 0xC0);
+	}
+}
+
 // VCOUNT moves on to the next line's count at cycle 111, and on the frame's last line reads its
 // count there for a cycle before it goes to 0
 static uint8_t vcount(const struct A8* a) {
@@ -2034,7 +2066,7 @@ static const uint8_t* pageAt(struct A8* a, int page) {
 		}
 		if (page < 0xC0) {
 			uint32_t at = a->map[(page - 0x40) >> 4];
-			bool hotspot = a->board40k && (page & 0xEF) == 0x4F;
+			bool hotspot = (a->board40k && (page & 0xEF) == 0x4F) || (a->cartKind == A8_CART_SUPER && page == 0xBF);
 			return at == 0xFFFFFFFFu || hotspot ? NULL : &a->rom[at + (address & 0xF00)];
 		}
 		return page >= 0xF8 ? &a->bios[address & 0x700] : NULL;
@@ -2117,6 +2149,8 @@ static inline uint8_t busRead(struct A8* a, uint16_t address) {
 	} else if (address < 0xC000 || address >= 0xF800) {
 		if (a->board40k) {
 			switch40k(a, address);
+		} else if (a->cartKind == A8_CART_SUPER) {
+			switchSuper(a, address);
 		}
 		value = peek(a, address);
 	} else if (address < 0xD000) {
@@ -2225,6 +2259,8 @@ static inline void store(struct A8* a, uint16_t address, uint8_t value) {
 	} else if (address < 0xC000) {
 		if (a->board40k) {
 			switch40k(a, address);
+		} else if (a->cartKind == A8_CART_SUPER) {
+			switchSuper(a, address);
 		}
 	} else if (address < 0xD000) {
 		gtiaWrite(a, address, value);
@@ -2959,7 +2995,15 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 #include "bios5200.inc"
 	};
 	memcpy(a->bios, game->bios && game->biosSize >= 0x800 ? game->bios + game->biosSize - 0x800 : ownBios, 0x800);
+	const uint8_t* data = game->data;
 	size_t size = game->size;
+	// A .car file's header names its board, which the size alone can't
+	uint32_t type = 0;
+	if (size > 16 && !memcmp(data, "CART", 4)) {
+		type = (uint32_t) data[4] << 24 | data[5] << 16 | data[6] << 8 | data[7];
+		data += 16;
+		size -= 16;
+	}
 	if (size > A8_FILE_MOST) {
 		snprintf(error, errorSize, "too large for a 5200 cartridge (%zu bytes)", size);
 		free(a);
@@ -2969,12 +3013,15 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 	size_t pages = (size + 0xFFF) & ~(size_t) 0xFFF;
 	a->rom = malloc(pages < 0x4000 ? 0x4000 : pages);
 	memset(a->rom, 0xFF, pages < 0x4000 ? 0x4000 : pages);
-	memcpy(a->rom, game->data, size);
+	memcpy(a->rom, data, size);
 	a->romSize = (uint32_t) size;
 	for (int i = 0; i < 8; i++) {
 		a->map[i] = 0xFFFFFFFFu;
 	}
-	if (size >= 0xA000) {
+	if (((type >= 71 && type <= 74) || (!type && size > 0xA000)) && size >= 0x10000 && size <= 0x80000 && !(size & (size - 1))) {
+		a->cartKind = A8_CART_SUPER;
+		mapSuper(a);
+	} else if (size >= 0xA000) {
 		// The 40K board: two banked 4K windows over 16K each, and 8K fixed
 		// Dumps come in two orders: the fixed 8K last or first. The start address at $BFFE says which.
 		a->board40k = true;
@@ -2993,7 +3040,7 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 		// 16K is either one chip, the same at $4000 and $8000, or two 8K chips each showing twice.
 		// The code tells which: its subroutine calls only make sense one way.
 		int one = fit(a->rom, false), both = fit(a->rom, true);
-		bool two = both > one;
+		bool two = type == 6 || (type != 16 && both > one);
 		const char* chips = game->option ? game->option("a52_chips") : NULL;
 		if (chips) {
 			two = chips[0] == '2';
