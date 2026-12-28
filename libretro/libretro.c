@@ -77,7 +77,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
 	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies when a game next starts.",
 		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 has its own BIOS option.",
+	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges with Atari's boot ROM when lynxboot.img is in the system folder. Off, or without the file, arqATR's own starts them. Applies when a game next starts.",
 		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_atr_a78_bios", "7800 BIOS", NULL, "Run the BIOS at power-on, as the console does: the Atari logo, and on NTSC its check of the cartridge, before the game. Needs 7800 BIOS (U).rom, or 7800 BIOS (E).rom for PAL, in the system folder. A game the BIOS turns away starts without it. Applies when a game next starts.",
 		NULL, "system", { { "off", "Off" }, { "on", "On" }, { NULL, NULL } }, "off" },

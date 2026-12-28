@@ -1767,21 +1767,19 @@ static void jitStart(struct Lynx* l) {
 	l->jitMap = l->jit ? jitCodeMap(l->jit) : NULL;
 }
 
-static void* createOne(const struct AtrGame* game, char* error, size_t errorSize) {
+static void* createOne(const struct AtrGame* game) {
 	const uint8_t* data = game->data;
 	size_t size = game->size;
 	bool homebrew = size > 10 && data[0] == 0x80 && data[1] == 0x08 && !memcmp(data + 6, "BS93", 4);
-	if (!homebrew && (!game->bios || game->biosSize != 0x200)) {
-		snprintf(error, errorSize, "the Atari Lynx needs its boot ROM (lynxboot.img, 512 bytes)");
-		return NULL;
-	}
 	struct Lynx* l = calloc(1, sizeof(*l));
 	if (!l) {
 		return NULL;
 	}
-	if (game->bios && game->biosSize == 0x200) {
-		memcpy(l->boot, game->bios, 0x200);
-	}
+	// Atari's boot ROM if there is one, else arqATR's own (boot.s)
+	static const uint8_t ownBoot[0x200] = {
+#include "boot.inc"
+	};
+	memcpy(l->boot, game->bios && game->biosSize == 0x200 ? game->bios : ownBoot, 0x200);
 	unsigned pageSize[2] = { 0, 0 };
 	// Every cartridge gets a 93C46 unless its header or the table names another chip
 	l->eepromBits = 6;
@@ -1912,12 +1910,12 @@ static void destroy(void* console) {
 // With the link option, a second Lynx with the same game on the other end of a ComLynx cable; it
 // starts from a copy of the first's save and keeps its own to itself
 static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
-	struct Lynx* l = createOne(game, error, errorSize);
+	struct Lynx* l = createOne(game);
 	const char* link = game->option ? game->option("lynx_link") : NULL;
 	if (!l || !link || strcmp(link, "two")) {
 		return l;
 	}
-	struct Lynx* peer = createOne(game, error, errorSize);
+	struct Lynx* peer = createOne(game);
 	if (!peer || !(peer->shown = calloc(WIDTH * HEIGHT, sizeof(uint32_t)))
 		|| !(l->pair = calloc(2 * WIDTH * HEIGHT, sizeof(uint32_t)))) {
 		if (peer) {
@@ -2140,7 +2138,8 @@ static bool loaded(struct Lynx* s, const struct Lynx* l) {
 	if (s->cartSize != l->cartSize) {
 		return false;
 	}
-	// What the cartridge's header and the options set, and the boot ROM
+	// What the cartridge's header and the options set. The boot ROM stays the state's: it may be in the
+	// middle of starting the game, and this Lynx may have the other one.
 	s->cart = l->cart;
 	memcpy(s->bankStart, l->bankStart, sizeof(s->bankStart));
 	memcpy(s->bankSize, l->bankSize, sizeof(s->bankSize));
@@ -2149,7 +2148,6 @@ static bool loaded(struct Lynx* s, const struct Lynx* l) {
 	s->rotation = l->rotation;
 	s->eepromBits = l->eepromBits;
 	s->eepromWide = l->eepromWide;
-	memcpy(s->boot, l->boot, sizeof(s->boot));
 	s->noBoot = l->noBoot;
 	STATE_BELOW(s->eepromAddress, 1u << s->eepromBits);
 	STATE_BELOW(s->eepromState, 5);
