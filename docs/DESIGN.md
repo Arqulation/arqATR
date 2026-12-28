@@ -28,7 +28,8 @@ libretro/          the libretro core (after the consoles), then the Arqulators a
 
 A console is one `struct` holding the whole machine, with no globals, so save states are the
 struct itself (pointers into it written as offsets, as arqNES does) and two consoles can run in
-one process (netplay, run-ahead).
+one process (netplay, run-ahead). The 2600's and 7800's states leave out the parts of it for
+memory the game's board doesn't have, and what is made again before it is read.
 
 ## Timing
 

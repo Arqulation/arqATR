@@ -1459,18 +1459,65 @@ static double fps(void* console) {
 	return (a->pal ? 7093788.0 : 7159090.0) / LINE_CLOCKS / a->lines;
 }
 
-enum { STATE_SIZE = offsetof(struct A78, jit) };
+// The machine as it stands, up to what isn't saved
+enum { STATE_WHOLE = offsetof(struct A78, jit), STATE_HOLES = 9 };
+
+// What a state leaves out of that, in the order of the struct: memory and chips the game doesn't
+// have, the colours (made from the region), the empty part of the sound's buffer and the page table (made
+// from the banks)
+static int stateHoles(const struct A78* a, struct StateHole holes[STATE_HOLES]) {
+	const struct A78Cart* c = &a->cart;
+	int count = 0;
+	size_t const ram = c->kind == A78_SOUPER ? sizeof(c->ram) : c->ramSize;
+	if (ram < sizeof(c->ram)) {
+		holes[count].at = offsetof(struct A78, cart.ram) + ram;
+		holes[count++].size = sizeof(c->ram) - ram;
+	}
+	if (!c->ramGuess) {
+		holes[count].at = offsetof(struct A78, cart.written);
+		holes[count++].size = sizeof(c->written);
+	}
+	if (!a->saveKey) {
+		holes[count].at = offsetof(struct A78, key.data);
+		holes[count++].size = sizeof(a->key.data);
+	}
+	if (!a->hsc) {
+		holes[count].at = offsetof(struct A78, hscRam);
+		holes[count++].size = sizeof(a->hscRam);
+	}
+	// The YM2151 is the XM's
+	if (!a->xm) {
+		holes[count].at = offsetof(struct A78, ym);
+		holes[count++].size = sizeof(a->ym);
+	}
+	holes[count].at = offsetof(struct A78, colors);
+	holes[count++].size = sizeof(a->colors);
+	blipStateHoles(offsetof(struct A78, blip), holes + count);
+	count += 2;
+	holes[count].at = offsetof(struct A78, page);
+	holes[count++].size = sizeof(a->page);
+	return count;
+}
+
+// The struct's part of a state; the XM's RAM follows it
+static size_t keptSize(const struct A78* a) {
+	struct StateHole holes[STATE_HOLES];
+	int const count = stateHoles(a, holes);
+	return stateKeptSize(STATE_WHOLE, holes, count);
+}
 
 static size_t stateSize(void* console) {
 	struct A78* a = console;
-	return STATE_SIZE + (a->xm ? 0x20000 : 0);
+	return keptSize(a) + (a->xm ? 0x20000 : 0);
 }
 
 static bool stateSave(void* console, uint8_t* data) {
 	struct A78* a = console;
-	memcpy(data, console, STATE_SIZE);
+	struct StateHole holes[STATE_HOLES];
+	int const count = stateHoles(a, holes);
+	stateKeptSave(data, a, STATE_WHOLE, holes, count);
 	if (a->xm) {
-		memcpy(data + STATE_SIZE, a->xmRam, 0x20000);
+		memcpy(data + keptSize(a), a->xmRam, 0x20000);
 	}
 	return true;
 }
@@ -1547,23 +1594,34 @@ static bool loaded(struct A78* s, const struct A78* a) {
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A78* a = console;
-	if (size != stateSize(a)) {
+	size_t const xm = a->xm ? 0x20000 : 0;
+	// 1.3 and earlier saved the whole of it
+	bool const whole = size == STATE_WHOLE + xm;
+	if (!whole && size != stateSize(a)) {
 		return false;
 	}
 	struct A78* s = malloc(sizeof(*s));
 	if (!s) {
 		return false;
 	}
-	memcpy(s, data, STATE_SIZE);
+	if (whole) {
+		memcpy(s, data, STATE_WHOLE);
+	} else {
+		// The holes keep what this console has: unused memory, and buffers with nothing in them
+		struct StateHole holes[STATE_HOLES];
+		int const count = stateHoles(a, holes);
+		memcpy(s, a, STATE_WHOLE);
+		stateKeptLoad(s, data, STATE_WHOLE, holes, count);
+	}
 	bool ok = loaded(s, a);
 	if (ok) {
 		if (a->xmRam) {
-			memcpy(a->xmRam, data + STATE_SIZE, 0x20000);
+			memcpy(a->xmRam, data + size - xm, 0x20000);
 		}
 		if (a->jit) {
 			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
 		}
-		memcpy(a, s, STATE_SIZE);
+		memcpy(a, s, STATE_WHOLE);
 	}
 	free(s);
 	if (!ok) {

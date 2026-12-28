@@ -4,6 +4,8 @@
 #ifndef ARQ_ATR_BLIP_H
 #define ARQ_ATR_BLIP_H
 
+#include "state.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -12,6 +14,9 @@
 // so nothing above the host's Nyquist frequency folds back. Two channels, for the Lynx's stereo.
 
 enum { BLIP_TAPS = 16, BLIP_PHASES = 64, BLIP_CAPACITY = 8192 };
+// Between frames, with the sound read, only this much of a channel's buffer holds anything: the
+// last steps' tails, and what a CPU running a few clocks past the frame added
+enum { BLIP_CARRY = 2 * BLIP_TAPS };
 
 struct Blip {
 	// Host samples per chip clock, 32.32 fixed point, and the fraction carried between frames
@@ -22,6 +27,16 @@ struct Blip {
 	int32_t integrator[2];
 	int available;
 };
+
+// The rest of both channels' buffers, for a state to leave out of a console that has a Blip `at`
+// bytes into its struct
+static inline void blipStateHoles(size_t at, struct StateHole holes[2]) {
+	for (int channel = 0; channel < 2; channel++) {
+		holes[channel].at = at + offsetof(struct Blip, buffer) + channel * sizeof(((struct Blip*) 0)->buffer[0])
+			+ BLIP_CARRY * sizeof(int32_t);
+		holes[channel].size = sizeof(((struct Blip*) 0)->buffer[0]) - BLIP_CARRY * sizeof(int32_t);
+	}
+}
 
 void blipInit(struct Blip* b, double clockRate, double sampleRate);
 // A buffer from a save state: the rate is the console's, and one whose samples no sound could have
