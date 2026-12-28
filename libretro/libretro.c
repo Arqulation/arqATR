@@ -335,8 +335,10 @@ static void loadBios(enum AtrRegion region) {
 	if (!bios && core->system == ATR_7800) {
 		message("arqATR: the 7800 BIOS isn't in the system folder; the game starts without it");
 	}
-	if (!bios && core->system == ATR_800 && log_cb) {
-		log_cb(RETRO_LOG_INFO, "arqATR: no %s in the system folder; using the built-in AltirraOS\n", names[0]);
+	if (!bios && core->system == ATR_800) {
+		char text[128];
+		snprintf(text, sizeof(text), "arqATR: %s isn't in the system folder; using the built-in AltirraOS", names[0]);
+		message(text);
 	}
 	if (core->system == ATR_800) {
 		char path[1024];

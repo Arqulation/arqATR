@@ -60,8 +60,8 @@ have them, the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   Break, Y the space bar and R Return; the host keyboard is the Atari's (arrows are control with
   `- = + *`, F1 Help, \` the inverse key). The computers start with `ATARIXL.ROM` (or
   `ATARIOSB.ROM` for the 800) from the system folder, and without it with the built-in AltirraOS, which
-  some programs don't run on. BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go
-  to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
+  some programs don't run on. A save state only loads with the OS it was made on.
+  BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
   kept as the save file. For games that only save to drive 1, Disc Control can swap the save disk
   in ("Save disk") and the game's back ("Game disk").
 - **7800 High Score Cart:** games that look for it keep their best scores in the save file. The
@@ -129,5 +129,5 @@ software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen 
 `tools/a78games.py`); `src/a26/games.inc` from Stella's game properties (GPL-2.0-or-later,
 `tools/a26games.py`).
 
-The built-in OS ROMs (`src/a8/altirraos-*.inc`) are AltirraOS 3.11, © 2008-2018 Avery Lee, under an
-all-permissive notice kept in each file.
+The built-in OS ROMs (`src/a8/altirraos-*.inc`) are AltirraOS 3.49, © 2008-2026 Avery Lee, under an
+all-permissive notice (`LICENSES/AltirraOS.txt`).

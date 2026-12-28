@@ -1,4 +1,5 @@
-// AltirraOS for the XL and XE. Its notice:
+// AltirraOS 3.49 for the XL and XE, from atari800's src/roms/altirraos_xl.c. Its notice there, with an
+// older version's number:
 //
 // Altirra - Atari 800/800XL emulator
 // Kernel ROM replacement, version 3.11

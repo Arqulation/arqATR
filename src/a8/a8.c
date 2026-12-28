@@ -3142,6 +3142,10 @@ static bool loaded(struct A8* s, const struct A8* a) {
 		|| s->cartKind != a->cartKind) {
 		return false;
 	}
+	// The CPU, its stack and the vectors in RAM point into the OS the state was made on
+	if (s->computer && memcmp(s->os, a->os, sizeof(s->os))) {
+		return false;
+	}
 	memcpy(s->bios, a->bios, sizeof(s->bios));
 	memcpy(s->os, a->os, sizeof(s->os));
 	memcpy(s->basic, a->basic, sizeof(s->basic));
@@ -3262,6 +3266,9 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	}
 	memcpy(s, data, STATE_SIZE);
 	bool ok = loaded(s, a);
+	if (!ok && a->computer && s->xl == a->xl && memcmp(s->os, a->os, sizeof(s->os))) {
+		a->notice = "arqATR: that state was made with another OS ROM";
+	}
 	if (ok) {
 		if (a->jit) {
 			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
