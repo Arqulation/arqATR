@@ -553,13 +553,14 @@ static void describeInput(void) {
 // Disc Control on the 8-bit computers: the images that can go in drive 1. The disk the game came on, or a
 // playlist's disks; then the save disk; then any the frontend adds
 #define DISKS_MOST 32
+#define DISK_NONE (~0u)
 static struct Disk {
 	char* path; // NULL for the save disk and for a slot added but not yet filled
 	bool save, started; // started: the game's one disk, loaded by itself
 } disks[DISKS_MOST];
 static unsigned diskTotal;
 static unsigned diskIndex;
-static unsigned diskInside; // the image the console holds as the game's disk
+static unsigned diskInside; // the image the console holds as the game's disk, or DISK_NONE
 static bool diskOut;
 
 static void forgetDisks(void) {
@@ -602,7 +603,8 @@ static bool openPlaylist(const char* path) {
 	char* back = strrchr(folder, '\\');
 	slash = back && (!slash || back > slash) ? back : slash;
 	*(slash ? slash : folder) = 0;
-	for (size_t at = 0; at < gameSize;) {
+	// (past the byte order mark some editors put first)
+	for (size_t at = gameSize >= 3 && !memcmp(gameData, "\xEF\xBB\xBF", 3) ? 3 : 0; at < gameSize;) {
 		size_t end = at;
 		while (end < gameSize && gameData[end] != '\n') {
 			end++;
@@ -632,10 +634,14 @@ static bool diskPut(void) {
 		return core->insertDisk(console, 1);
 	}
 	if (diskIndex != diskInside) {
-		size_t size = 0;
-		uint8_t* data = disks[diskIndex].path ? arqReadFile(disks[diskIndex].path, &size) : NULL;
+		// The disk the game started on is still in memory, and may have no file of its own (in an archive)
+		bool const started = disks[diskIndex].started;
+		size_t size = gameSize;
+		uint8_t* data = started ? gameData : disks[diskIndex].path ? arqReadFile(disks[diskIndex].path, &size) : NULL;
 		bool const ok = data && core->loadDisk(console, data, size);
-		free(data);
+		if (!started) {
+			free(data);
+		}
 		if (!ok) {
 			message("arqATR: that disk can't be read");
 			core->insertDisk(console, -1);
@@ -679,7 +685,9 @@ static bool diskReplace(unsigned index, const struct retro_game_info* info) {
 		memmove(&disks[index], &disks[index + 1], (--diskTotal - index) * sizeof(disks[0]));
 		memset(&disks[diskTotal], 0, sizeof(disks[0]));
 		diskIndex -= diskIndex > index;
-		diskInside = diskInside == index ? DISKS_MOST : diskInside - (diskInside > index);
+		if (diskInside != DISK_NONE) {
+			diskInside = diskInside == index ? DISK_NONE : diskInside - (diskInside > index);
+		}
 		return true;
 	}
 	size_t const length = strlen(info->path) + 1;
@@ -690,7 +698,7 @@ static bool diskReplace(unsigned index, const struct retro_game_info* info) {
 	memcpy(path, info->path, length);
 	free(disks[index].path);
 	disks[index] = (struct Disk) { .path = path };
-	diskInside = diskInside == index ? DISKS_MOST : diskInside;
+	diskInside = diskInside == index ? DISK_NONE : diskInside;
 	return true;
 }
 
