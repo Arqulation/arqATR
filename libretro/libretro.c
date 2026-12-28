@@ -163,7 +163,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqATR";
 	info->library_version = ARQ_ATR_VERSION;
-	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|scp|xfd|car|rom|xex|cas";
+	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|scp|xfd|car|rom|xex|cas|m3u";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -555,13 +555,111 @@ static void describeInput(void) {
 #undef A52
 }
 
-// Disc Control on the 8-bit computers: the game's disk (image 0) or the save disk (1) in drive 1
-static bool diskOut;
+// Disc Control on the 8-bit computers: the images that can go in drive 1. The disk the game came on, or a
+// playlist's disks; then the save disk; then any the frontend adds
+#define DISKS_MOST 32
+#define DISK_NONE (~0u)
+static struct Disk {
+	char* path; // NULL for the save disk and for a slot added but not yet filled
+	bool save, started; // started: the game's one disk, loaded by itself
+} disks[DISKS_MOST];
+static unsigned diskTotal;
 static unsigned diskIndex;
+static unsigned diskInside; // the image the console holds as the game's disk, or DISK_NONE
+static bool diskOut;
+
+static void forgetDisks(void) {
+	for (unsigned i = 0; i < diskTotal; i++) {
+		free(disks[i].path);
+	}
+	memset(disks, 0, sizeof(disks));
+	diskTotal = diskIndex = diskInside = 0;
+	diskOut = false;
+}
+
+// (the last place is left for the save disk)
+static bool addDisk(const char* folder, const char* name) {
+	if (diskTotal == DISKS_MOST - 1) {
+		return false;
+	}
+	bool const whole = !*folder || name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':');
+	size_t const length = (whole ? 0 : strlen(folder) + 1) + strlen(name) + 1;
+	char* path = malloc(length);
+	if (!path) {
+		return false;
+	}
+	snprintf(path, length, "%s%s%s", whole ? "" : folder, whole ? "" : "/", name);
+	disks[diskTotal++].path = path;
+	return true;
+}
+
+static bool isPlaylist(const char* path) {
+	size_t const length = strlen(path);
+	const char* end = length > 4 ? path + length - 4 : "";
+	return end[0] == '.' && tolower((unsigned char) end[1]) == 'm' && end[2] == '3' && tolower((unsigned char) end[3]) == 'u';
+}
+
+// A playlist names a disk on each line, beside itself unless the name is a whole path. The first is then
+// loaded in its place: it is left in gameData.
+static bool openPlaylist(const char* path) {
+	char folder[1024];
+	snprintf(folder, sizeof(folder), "%s", path);
+	char* slash = strrchr(folder, '/');
+	char* back = strrchr(folder, '\\');
+	slash = back && (!slash || back > slash) ? back : slash;
+	*(slash ? slash : folder) = 0;
+	// (past the byte order mark some editors put first)
+	for (size_t at = gameSize >= 3 && !memcmp(gameData, "\xEF\xBB\xBF", 3) ? 3 : 0; at < gameSize;) {
+		size_t end = at;
+		while (end < gameSize && gameData[end] != '\n') {
+			end++;
+		}
+		size_t last = end;
+		while (last > at && isspace(gameData[last - 1])) {
+			last--;
+		}
+		if (last > at && gameData[at] != '#') {
+			char name[1024];
+			snprintf(name, sizeof(name), "%.*s", (int) (last - at), (const char*) gameData + at);
+			addDisk(folder, name);
+		}
+		at = end + 1;
+	}
+	free(gameData);
+	gameData = diskTotal ? arqReadFile(disks[0].path, &gameSize) : NULL;
+	return gameData && gameSize;
+}
+
+// Puts the picked image in drive 1, reading it first when the console holds another
+static bool diskPut(void) {
+	if (diskOut || diskIndex >= diskTotal) {
+		return core->insertDisk(console, -1);
+	}
+	if (disks[diskIndex].save) {
+		return core->insertDisk(console, 1);
+	}
+	if (diskIndex != diskInside) {
+		// The disk the game started on is still in memory, and may have no file of its own (in an archive)
+		bool const started = disks[diskIndex].started;
+		size_t size = gameSize;
+		uint8_t* data = started ? gameData : disks[diskIndex].path ? arqReadFile(disks[diskIndex].path, &size) : NULL;
+		bool const ok = data && core->loadDisk(console, data, size);
+		if (!started) {
+			free(data);
+		}
+		if (!ok) {
+			message("arqATR: that disk can't be read");
+			core->insertDisk(console, -1);
+			return false;
+		}
+		diskInside = diskIndex;
+	}
+	return core->insertDisk(console, 0);
+}
 
 static bool diskSetEject(bool out) {
 	diskOut = out;
-	return core->insertDisk(console, out ? -1 : (int) diskIndex);
+	return diskPut();
 }
 
 static bool diskGetEject(void) {
@@ -572,24 +670,49 @@ static unsigned diskGetIndex(void) {
 	return diskIndex;
 }
 
+// An index past the last one is an empty drive
 static bool diskSetIndex(unsigned index) {
-	if (index > 1) {
-		return false;
-	}
 	diskIndex = index;
-	return diskOut || core->insertDisk(console, (int) index);
+	return diskOut || diskPut();
 }
 
 static unsigned diskCount(void) {
-	return 2;
+	return diskTotal;
 }
 
 static bool diskReplace(unsigned index, const struct retro_game_info* info) {
-	return false;
+	if (index >= diskTotal || disks[index].save || (info && !info->path)) {
+		return false;
+	}
+	if (!info) {
+		// The image leaves the list
+		free(disks[index].path);
+		memmove(&disks[index], &disks[index + 1], (--diskTotal - index) * sizeof(disks[0]));
+		memset(&disks[diskTotal], 0, sizeof(disks[0]));
+		diskIndex -= diskIndex > index;
+		if (diskInside != DISK_NONE) {
+			diskInside = diskInside == index ? DISK_NONE : diskInside - (diskInside > index);
+		}
+		return true;
+	}
+	size_t const length = strlen(info->path) + 1;
+	char* path = malloc(length);
+	if (!path) {
+		return false;
+	}
+	memcpy(path, info->path, length);
+	free(disks[index].path);
+	disks[index] = (struct Disk) { .path = path };
+	diskInside = diskInside == index ? DISK_NONE : diskInside;
+	return true;
 }
 
 static bool diskAdd(void) {
-	return false;
+	if (diskTotal == DISKS_MOST) {
+		return false;
+	}
+	disks[diskTotal++] = (struct Disk) { 0 };
+	return true;
 }
 
 static bool diskInitial(unsigned index, const char* path) {
@@ -597,23 +720,40 @@ static bool diskInitial(unsigned index, const char* path) {
 }
 
 static bool diskPath(unsigned index, char* path, size_t length) {
-	return false;
-}
-
-static bool diskLabel(unsigned index, char* label, size_t length) {
-	if (index > 1 || !length) {
+	if (index >= diskTotal || !disks[index].path || !length) {
 		return false;
 	}
-	snprintf(label, length, "%s", index ? "Save disk" : "Game disk");
+	snprintf(path, length, "%s", disks[index].path);
 	return true;
 }
 
-static void offerDisks(void) {
-	diskOut = false;
-	diskIndex = 0;
+static bool diskLabel(unsigned index, char* label, size_t length) {
+	if (index >= diskTotal || !length) {
+		return false;
+	}
+	if (disks[index].save || disks[index].started) {
+		snprintf(label, length, "%s", disks[index].save ? "Save disk" : "Game disk");
+	} else if (disks[index].path) {
+		baseName(disks[index].path, label, length);
+		char* dot = strrchr(label, '.');
+		if (dot) {
+			*dot = 0;
+		}
+	} else {
+		return false;
+	}
+	return true;
+}
+
+static void offerDisks(const char* path) {
 	if (!core->insertDisk || !core->insertDisk(console, 0)) {
 		return;
 	}
+	if (!diskTotal && addDisk("", path)) {
+		disks[0].started = true;
+	}
+	diskAdd();
+	disks[diskTotal - 1].save = true;
 	unsigned version = 0;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1) {
 		struct retro_disk_control_ext_callback ext = { diskSetEject, diskGetEject, diskGetIndex, diskSetIndex, diskCount,
@@ -639,6 +779,15 @@ bool retro_load_game(const struct retro_game_info* game) {
 	gameSize = game->size;
 	gameData = malloc(gameSize);
 	memcpy(gameData, game->data, gameSize);
+	forgetDisks();
+	if (isPlaylist(path)) {
+		if (!openPlaylist(path)) {
+			message("arqATR: the playlist's first disk can't be read");
+			return false;
+		}
+		path = disks[0].path;
+		baseName(path, gameName, sizeof(gameName));
+	}
 	core = coreFor(path, gameData, gameSize, gameName);
 	if (!core) {
 		message("arqATR: this file isn't a game for any console it runs");
@@ -674,7 +823,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	plugPorts();
 	findStickUse(stickUse);
 	describeInput();
-	offerDisks();
+	offerDisks(path);
 	return true;
 }
 
@@ -693,6 +842,7 @@ void retro_unload_game(void) {
 	bios = NULL;
 	free(bios2);
 	bios2 = NULL;
+	forgetDisks();
 }
 
 unsigned retro_get_region(void) {

@@ -63,7 +63,8 @@ have them, the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   some programs don't run on. A save state only loads with the OS it was made on.
   BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
   kept as the save file. For games that only save to drive 1, Disc Control can swap the save disk
-  in ("Save disk") and the game's back ("Game disk").
+  in ("Save disk") and the game's back ("Game disk"). For a game on several disks, load an `.m3u` that
+  names one disk on each line, or add disks from the frontend's Disc Control.
 - **7800 High Score Cart:** games that look for it keep their best scores in the save file. The
   built-in cart is arqATR's own and stores scores the way Atari's does, so a save file works with
   either; the "7800 High Score Cart" option can use Atari's ROM instead (`hiscore.rom` in the system
