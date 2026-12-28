@@ -2950,15 +2950,15 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 }
 
 static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
-	if (!game->bios || game->biosSize < 0x800) {
-		snprintf(error, errorSize, "the Atari 5200 needs its BIOS (5200.rom, 2048 bytes)");
-		return NULL;
-	}
 	struct A8* a = calloc(1, sizeof(*a));
 	if (!a) {
 		return NULL;
 	}
-	memcpy(a->bios, game->bios + game->biosSize - 0x800, 0x800);
+	// Atari's BIOS if there is one, else arqATR's own (bios5200.s)
+	static const uint8_t ownBios[0x800] = {
+#include "bios5200.inc"
+	};
+	memcpy(a->bios, game->bios && game->biosSize >= 0x800 ? game->bios + game->biosSize - 0x800 : ownBios, 0x800);
 	size_t size = game->size;
 	if (size > A8_FILE_MOST) {
 		snprintf(error, errorSize, "too large for a 5200 cartridge (%zu bytes)", size);
@@ -3130,7 +3130,7 @@ static bool stateSave(void* console, uint8_t* data) {
 }
 
 // A state brought into the range this machine can be in, or false if it is for another machine or
-// game. The ROMs, the media and what was found in them are the live machine's; pointers are made
+// game. The other ROMs, the media and what was found in them are the live machine's; pointers are made
 // again from them.
 static bool loaded(struct A8* s, const struct A8* a) {
 	STATE_BOOL(s->computer);
@@ -3146,7 +3146,7 @@ static bool loaded(struct A8* s, const struct A8* a) {
 	if (s->computer && memcmp(s->os, a->os, sizeof(s->os))) {
 		return false;
 	}
-	memcpy(s->bios, a->bios, sizeof(s->bios));
+	// The 5200's BIOS stays the state's: the CPU may be in it, and this console may have the other one
 	memcpy(s->os, a->os, sizeof(s->os));
 	memcpy(s->basic, a->basic, sizeof(s->basic));
 	s->lines = a->lines;
@@ -3272,6 +3272,9 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	if (ok) {
 		if (a->jit) {
 			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
+			if (memcmp(a->bios, s->bios, sizeof(a->bios))) {
+				jitFlush(a->jit);
+			}
 		}
 		memcpy(a, s, STATE_SIZE);
 	}

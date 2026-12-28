@@ -333,7 +333,7 @@ static void loadBios(enum AtrRegion region) {
 		bios = arqReadFile(path, &biosSize);
 	}
 	if (!bios && core->system == ATR_5200) {
-		message("arqATR: 5200.rom isn't in the system folder; games may not start");
+		message("arqATR: 5200.rom isn't in the system folder; using arqATR's own BIOS");
 	}
 	if (!bios && core->system == ATR_7800) {
 		message("arqATR: the 7800 BIOS isn't in the system folder; the game starts without it");

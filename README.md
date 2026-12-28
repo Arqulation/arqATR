@@ -26,9 +26,10 @@ was checked and how.
 the game's folder (a name with `2600`, `5200`, `7800` or `lynx` in it), then by the file: its
 header, its extension, and for a bare `.bin` the 7800 cartridge signature (anything else is a 2600
 game). Games inside `.zip` files are unpacked by the frontend. The system folder holds the BIOS
-files: `5200.rom` (needed), and, if you have them, `lynxboot.img` and the computers' `ATARIXL.ROM`,
-`ATARIBAS.ROM` and `ATARIOSB.ROM`. Without `lynxboot.img`, Lynx cartridges start with arqATR's own boot
-ROM (`src/lynx/boot.s`), which starts every one in my library but a prototype that runs part of Atari's.
+files, all optional: `5200.rom`, `lynxboot.img` and the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and
+`ATARIOSB.ROM`. Without `lynxboot.img`, Lynx cartridges start with arqATR's own boot ROM
+(`src/lynx/boot.s`), which starts every one in my library but a prototype that runs part of Atari's.
+Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
 
 | | 2600 | 5200 | 7800 | Lynx |
 |---|---|---|---|---|
