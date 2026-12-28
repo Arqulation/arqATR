@@ -21,6 +21,12 @@ static bool hasExtension(const char* name, const char* extension) {
 	return !*dot && !*extension;
 }
 
+// A .car file's header has a number for the board: these are the 5200's
+static bool is5200Cart(const uint8_t* data) {
+	uint32_t type = (uint32_t) data[4] << 24 | data[5] << 16 | data[6] << 8 | data[7];
+	return type == 4 || type == 6 || type == 7 || type == 16 || type == 19 || type == 20 || (type >= 71 && type <= 74);
+}
+
 const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* name) {
 	// What the file says it is comes first: an .a78 or .lnx header
 	if (size >= 128 && !memcmp(data + 1, "ATARI7800", 9)) {
@@ -35,7 +41,7 @@ const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* n
 	if (hasExtension(name, "lnx") || hasExtension(name, "lyx") || hasExtension(name, "o") || hasExtension(name, "bll")) {
 		return &lynxCore;
 	}
-	if (hasExtension(name, "a52")) {
+	if (hasExtension(name, "a52") || (size >= 16 && !memcmp(data, "CART", 4) && is5200Cart(data))) {
 		return &a52Core;
 	}
 	// The 8-bit computers: disk images, CAR cartridges
