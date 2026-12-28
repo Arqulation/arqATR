@@ -72,7 +72,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
 	{ "arq_atr_region", "Region", NULL, "The TV standard. Auto goes by the file's name and header, and on the 2600 by how many lines the game draws.",
 		NULL, "system", { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Needs ATARIXL.ROM, or ATARIOSB.ROM for the 800, in the system folder. Applies on Restart.",
+	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Uses ATARIXL.ROM, or ATARIOSB.ROM for the 800, from the system folder, else the built-in AltirraOS. Applies on Restart.",
 		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
 	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
@@ -334,6 +334,9 @@ static void loadBios(enum AtrRegion region) {
 	}
 	if (!bios && core->system == ATR_7800) {
 		message("arqATR: the 7800 BIOS isn't in the system folder; the game starts without it");
+	}
+	if (!bios && core->system == ATR_800 && log_cb) {
+		log_cb(RETRO_LOG_INFO, "arqATR: no %s in the system folder; using the built-in AltirraOS\n", names[0]);
 	}
 	if (core->system == ATR_800) {
 		char path[1024];
