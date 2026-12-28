@@ -99,6 +99,8 @@ struct AtrCore {
 	// The 8-bit computers' drive 1: the game's disk (0), the save disk (1) or none (-1) put in it.
 	// Returns whether the game came on a disk; NULL for consoles without one
 	bool (*insertDisk)(void* console, int which);
+	// Puts another image in the place of the game's disk; false, and nothing changed, when it isn't one
+	bool (*loadDisk)(void* console, const uint8_t* data, size_t size);
 	// A message for the player, once (NULL: none now)
 	const char* (*notice)(void* console);
 };

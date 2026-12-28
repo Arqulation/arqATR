@@ -3298,6 +3298,23 @@ static bool insertDisk(void* console, int which) {
 	return game.image != NULL;
 }
 
+static bool loadDisk(void* console, const uint8_t* data, size_t size) {
+	struct A8* a = console;
+	struct A8Disk* place = a->disk[0].image && !a->disk[0].save ? &a->disk[0]
+		: a->disk[1].image && !a->disk[1].save ? &a->disk[1] : &a->shelf;
+	struct A8Disk* image = malloc(sizeof(*image));
+	char error[64];
+	bool const ok = image && a8DiskLoad(image, data, size, error, sizeof(error));
+	if (ok) {
+		a8DiskFree(place);
+		*place = *image;
+	} else if (image) {
+		a8DiskFree(image);
+	}
+	free(image);
+	return ok;
+}
+
 static const char* notice(void* console) {
 	struct A8* a = console;
 	const char* text = a->notice;
@@ -3334,5 +3351,6 @@ const struct AtrCore a8Core = {
 	.system = ATR_800, .name = "Atari 8-bit computer", .create = createComputer, .destroy = destroy,
 	.reset = reset, .run = run, .video = video, .audio = audio, .fps = fps, .stateSize = stateSize,
 	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory, .device = computerDevice, .insertDisk = insertDisk,
+	.loadDisk = loadDisk,
 	.notice = notice,
 };
