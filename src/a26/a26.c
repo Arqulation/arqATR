@@ -312,6 +312,10 @@ static void jitStart(struct A26* a) {
 	}
 }
 
+static const uint32_t emulatorPalettes[2][2][128] = {
+#include "palettes.inc"
+};
+
 // The TIA's colours: 16 hues of the colour subcarrier's phase at 8 brightnesses. PAL's hues
 // alternate sides of the colour wheel, and its first and last two are grey.
 static void makePalette(struct A26* a) {
@@ -350,6 +354,7 @@ static void makePalette(struct A26* a) {
 			pixel = pixel << 8 | (uint32_t) (v * 255 + 0.5);
 		}
 		a->palette[i] = pixel;
+		a->shown[i] = a->colourSet ? emulatorPalettes[a->colourSet - 1][a->palColors][i >> 1] : pixel;
 	}
 }
 
@@ -465,6 +470,8 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 			|| nameHas(game->name, "(italy") || nameHas(game->name, "(uk")));
 	a->palColors = pal || a->knownPal;
 	a->detect = game->region == ATR_REGION_AUTO ? 40 : 0;
+	const char* colours = game->option ? game->option("a26_palette") : NULL;
+	a->colourSet = !colours ? 0 : !strcmp(colours, "stella") ? 1 : !strcmp(colours, "z26") ? 2 : 0;
 	const char* left = game->option ? game->option("a26_left") : NULL;
 	const char* right = game->option ? game->option("a26_right") : NULL;
 	const char* kinds[] = { "joystick", "paddles", "keypad", "driving", "genesis" };
@@ -608,7 +615,7 @@ static void run(void* console, const struct AtrInput* input) {
 		memcpy(a->rowColours[y], in, TIA_WIDTH);
 		a->rowKept[y] = true;
 		for (int x = 0; x < TIA_WIDTH; x++) {
-			out[x] = a->palette[in[x]];
+			out[x] = a->shown[in[x]];
 		}
 	}
 	blipEnd(&a->blip, a->tia.frameClock);
@@ -688,6 +695,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 		return false;
 	}
 	memcpy(s, data, STATE_SIZE);
+	bool const palColors = a->palColors;
 	bool ok = loaded(s, a);
 	if (ok) {
 		memcpy(a, s, STATE_SIZE);
@@ -695,6 +703,9 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	free(s);
 	if (!ok) {
 		return false;
+	}
+	if (a->palColors != palColors) {
+		makePalette(a);
 	}
 	a->tiaOwed = 0;
 	a->dpcApplied = a->accesses;
