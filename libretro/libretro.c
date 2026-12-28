@@ -80,6 +80,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_atr_a78_bios", "7800 BIOS", NULL, "Run the BIOS at power-on, as the console does: the Atari logo, and on NTSC its check of the cartridge, before the game. Needs 7800 BIOS (U).rom, or 7800 BIOS (E).rom for PAL, in the system folder. A game the BIOS turns away starts without it. Applies on Restart.",
 		NULL, "system", { { "off", "Off" }, { "on", "On" }, { NULL, NULL } }, "off" },
+	{ "arq_atr_a26_palette", "2600 Palette", NULL, "The colours the 2600's games are shown in: worked out from the video signal, or the ones Stella or z26 use. Applies on Restart.",
+		NULL, "system", { { "default", "Default" }, { "stella", "Stella" }, { "z26", "z26" }, { NULL, NULL } }, "default" },
 	{ "arq_atr_a26_left", "2600 Left Controller", NULL, "What is plugged into the 2600's left port. Auto goes by the game. Applies on Restart.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_a26_right", "2600 Right Controller", NULL, "What is plugged into the 2600's right port. Auto goes by the game. Applies on Restart.",

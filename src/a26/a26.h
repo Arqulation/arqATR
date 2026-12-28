@@ -181,6 +181,10 @@ struct A26 {
 	uint8_t rowColours[A26_MAX_LINES][TIA_WIDTH];
 	// The last whole frame as pixels, which each frame makes again
 	uint32_t pixels[A26_MAX_LINES * TIA_WIDTH];
+	// The "2600 palette" option: whose colours the picture is shown in (0 worked out, 1 Stella's, 2 z26's),
+	// and those colours by number. A state holds palette, the same whatever is picked
+	uint8_t colourSet;
+	uint32_t shown[256];
 	// The recompiler (Balanced and Fast): its clock and how far the machine has run, in CPU cycles,
 	// the mirrors of the cartridge it has mapped (one per 8K) and the banks they were mapped with
 	struct Jit* jit;
