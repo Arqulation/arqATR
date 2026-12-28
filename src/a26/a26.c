@@ -729,7 +729,7 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 		stateKeptLoad(s, data, STATE_WHOLE, holes, count);
 	}
 	bool ok = loaded(s, a);
-	bool const recolor = ok && !whole && s->palColors != a->palColors;
+	bool const recolor = ok && s->palColors != a->palColors;
 	if (ok) {
 		memcpy(a, s, STATE_WHOLE);
 	}

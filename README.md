@@ -123,10 +123,10 @@ adds overhead; timings are for locating hot paths, not benchmarking release spee
 
 GPL-2.0-or-later (`LICENSE`).
 
+The 2600's other palettes (`src/a26/palettes.inc`) are Stella's (GPL-2.0-or-later).
+
 The game tables are facts gathered from sources that allow it: `src/lynx/games.inc` from MAME's Lynx
 software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen on screen
 (`tools/lynxgames.py`); `src/a78/games.inc` from MAME's 7800 software list (CC0-1.0,
 `tools/a78games.py`); `src/a26/games.inc` from Stella's game properties (GPL-2.0-or-later,
 `tools/a26games.py`).
-
-The 2600's other palettes (`src/a26/palettes.inc`) are Stella's (GPL-2.0-or-later).
