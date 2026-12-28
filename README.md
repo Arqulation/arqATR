@@ -42,6 +42,7 @@ have them, the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 | L2 / R2 | colour / B&W | `3` / `0` | | |
 | R3 | | Reset | | |
 
+- **2600 colours:** the "2600 Palette" option shows games in Stella's or z26's colours instead.
 - **Left stick:** it presses the D-pad too, on every console and the computers; the "Left Stick as D-Pad"
   option turns that off. Paddles, the driving controller and the 5200's own analog stick keep it for
   themselves.
@@ -123,6 +124,8 @@ adds overhead; timings are for locating hot paths, not benchmarking release spee
 ## Licence
 
 GPL-2.0-or-later (`LICENSE`).
+
+The 2600's other palettes (`src/a26/palettes.inc`) are Stella's (GPL-2.0-or-later).
 
 The game tables are facts gathered from sources that allow it: `src/lynx/games.inc` from MAME's Lynx
 software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen on screen
