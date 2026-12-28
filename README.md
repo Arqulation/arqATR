@@ -26,8 +26,8 @@ was checked and how.
 the game's folder (a name with `2600`, `5200`, `7800` or `lynx` in it), then by the file: its
 header, its extension, and for a bare `.bin` the 7800 cartridge signature (anything else is a 2600
 game). Games inside `.zip` files are unpacked by the frontend. The system folder holds the BIOS
-files: `5200.rom` and `lynxboot.img` (both needed; Lynx `.bll` programs run without it), and the
-computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
+files: `5200.rom` and `lynxboot.img` (both needed; Lynx `.bll` programs run without it), and, if you
+have them, the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 
 | | 2600 | 5200 | 7800 | Lynx |
 |---|---|---|---|---|
@@ -58,8 +58,9 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   and right its trigger; for any other paddle game, turn "Left Stick as D-Pad" off. Start, Select and X
   are the console's Start, Select and Option keys (F4, F3, F2 on the keyboard), L2 or F5 is Reset, F7
   Break, Y the space bar and R Return; the host keyboard is the Atari's (arrows are control with
-  `- = + *`, F1 Help, \` the inverse key). The system folder needs `ATARIXL.ROM` (or `ATARIOSB.ROM`
-  for the 800) and, for BASIC, `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go
+  `- = + *`, F1 Help, \` the inverse key). The computers start with `ATARIXL.ROM` (or
+  `ATARIOSB.ROM` for the 800) from the system folder, and without it with the built-in AltirraOS, which
+  some programs don't run on. BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go
   to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
   kept as the save file. For games that only save to drive 1, Disc Control can swap the save disk
   in ("Save disk") and the game's back ("Game disk").
@@ -127,3 +128,6 @@ software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen 
 (`tools/lynxgames.py`); `src/a78/games.inc` from MAME's 7800 software list (CC0-1.0,
 `tools/a78games.py`); `src/a26/games.inc` from Stella's game properties (GPL-2.0-or-later,
 `tools/a26games.py`).
+
+The built-in OS ROMs (`src/a8/altirraos-*.inc`) are AltirraOS 3.11, © 2008-2018 Avery Lee, under an
+all-permissive notice kept in each file.

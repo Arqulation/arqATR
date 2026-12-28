@@ -2826,11 +2826,19 @@ static enum AtrDevice computerDevice(void* console, int port) {
 	return ((const struct A8*) console)->paddles ? ATR_PADDLES : ATR_JOYSTICK;
 }
 
+// AltirraOS, Avery Lee's replacement for the Atari's OS ROMs, for a system folder without one
+static const uint8_t builtInXl[0x4000] = {
+#include "altirraos-xl.inc"
+};
+static const uint8_t builtIn800[0x2800] = {
+#include "altirraos-800.inc"
+};
+
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
 	bool old = machine && !strcmp(machine, "800");
 	size_t osSize = old ? 0x2800 : 0x4000;
-	if (!game->bios || game->biosSize != osSize) {
+	if (game->bios && game->biosSize != osSize) {
 		snprintf(error, errorSize, old ? "the Atari 800 needs its OS ROM (ATARIOSB.ROM, 10240 bytes)"
 			: "the Atari XL/XE needs its OS ROM (ATARIXL.ROM, 16384 bytes)");
 		return NULL;
@@ -2842,7 +2850,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 	a->computer = true;
 	a->xl = !old;
 	a->xe = machine && !strcmp(machine, "xe");
-	memcpy(a->os + (0x4000 - osSize), game->bios, osSize);
+	memcpy(a->os + (0x4000 - osSize), game->bios ? game->bios : old ? builtIn800 : builtInXl, osSize);
 	a->pal = game->region == ATR_REGION_PAL || (game->region == ATR_REGION_AUTO && (nameHas(game->name, "(europe")
 		|| nameHas(game->name, "(pal") || nameHas(game->name, "(germany") || nameHas(game->name, "(france")
 		|| nameHas(game->name, "(uk")));
