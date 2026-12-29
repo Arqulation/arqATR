@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.13)
 project(arqATR C)
 
+# A Mac builds for the other kind of Mac too: the processor asked for, not this one's (one at a time)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+	set(CMAKE_SYSTEM_PROCESSOR ${CMAKE_OSX_ARCHITECTURES})
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -72,7 +77,12 @@ target_compile_options(sst PRIVATE -Wno-unused-function)
 add_library(arq_atr_libretro SHARED libretro/libretro.c)
 target_link_libraries(arq_atr_libretro arq_atr arqulators-libretro)
 set_target_properties(arq_atr_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
-target_link_options(arq_atr_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+if(APPLE)
+	# Apple's linker has no version script; it exports by name and refuses undefined names by itself
+	target_link_options(arq_atr_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+else()
+	target_link_options(arq_atr_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+endif()
 
 # arq_atr, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
 option(ARQ_ATR_APP "Build arq_atr, the standalone SDL2 app" OFF)
