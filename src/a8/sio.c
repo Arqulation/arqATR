@@ -429,7 +429,8 @@ static const uint8_t* sectorAt(const struct A8Disk* d, unsigned sector, unsigned
 	return at + *length <= d->size ? d->image + at : NULL;
 }
 
-bool a8DiskHasDos(const struct A8Disk* d) {
+// A DOS 2 directory on the disk: sector 360's VTOC and a used entry at sector 361
+static bool hasDos(const struct A8Disk* d) {
 	if (d->atx || d->sectors < 368) {
 		return false;
 	}
@@ -438,6 +439,31 @@ bool a8DiskHasDos(const struct A8Disk* d) {
 	const uint8_t* dir = sectorAt(d, 361, &length);
 	// The VTOC's DOS code is 2, and a directory entry's flags say in use
 	return vtoc && dir && vtoc[0] == 2 && (dir[0] & 0x40) && dir[5] >= 'A' && dir[5] <= 'Z';
+}
+
+bool a8DiskHasBasic(const struct A8Disk* d) {
+	if (!hasDos(d)) {
+		return false;
+	}
+	// 8 sectors of 8 entries: flags, sector count, first sector, name. Flags of 0 end the directory;
+	// bit 7 is a deleted file, bit 6 one in use, and DOS 2.5 marks a file past sector 720 with 3.
+	for (unsigned i = 0; i < 64; i++) {
+		unsigned length;
+		const uint8_t* dir = sectorAt(d, 361 + i / 8, &length);
+		if (!dir || !dir[i % 8 * 16]) {
+			return false;
+		}
+		dir += i % 8 * 16;
+		if ((dir[0] & 0x80) || !((dir[0] & 0x40) || (dir[0] & 3) == 3)) {
+			continue;
+		}
+		// SAVE writes BASIC's pointers first: LOMEM as 0 and VNTP as $0100
+		const uint8_t* file = sectorAt(d, dir[3] | dir[4] << 8, &length);
+		if (file && !file[0] && !file[1] && !file[2] && file[3] == 1) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static uint8_t checksum(const uint8_t* data, unsigned length) {

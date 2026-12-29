@@ -1,0 +1,10 @@
+Altirra BASIC 1.59 (src/a8/altirrabasic.inc). The notice it is distributed under, with an older
+version's number:
+
+Altirra BASIC, version 1.58
+Copyright (C) 2008-2022 Avery Lee
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.  This file is offered as-is,
+without any warranty.

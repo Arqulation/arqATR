@@ -2833,6 +2833,10 @@ static const uint8_t builtInXl[0x4000] = {
 static const uint8_t builtIn800[0x2800] = {
 #include "altirraos-800.inc"
 };
+// Altirra BASIC, his replacement for Atari BASIC, likewise
+static const uint8_t builtInBasic[0x2000] = {
+#include "altirrabasic.inc"
+};
 
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
@@ -2882,7 +2886,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 				break;
 			}
 		}
-		if (first && first[3] == 0 && first[4] == 0 && first[6] == 0x01 && game->bios2) {
+		if (first && first[3] == 0 && first[4] == 0 && first[6] == 0x01) {
 			// Saved with CSAVE: CLOAD reads its short gaps, then RUN once it is in
 			a->typing = CLOAD;
 			a->typingNext = RUN;
@@ -2926,14 +2930,12 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 			return NULL;
 		}
 	}
-	// BASIC: on for a DOS disk (its programs are mostly BASIC's), off for a boot disk or a
-	// cartridge, unless the option says
-	if (game->bios2 && game->bios2Size == 0x2000) {
-		memcpy(a->basic, game->bios2, 0x2000);
-		a->haveBasic = true;
-	}
+	// BASIC: on for a disk with a BASIC program saved on it, off for any other (some games on DOS
+	// disks don't start with it in their memory) and for a cartridge, unless the option says
+	memcpy(a->basic, game->bios2 && game->bios2Size == 0x2000 ? game->bios2 : builtInBasic, 0x2000);
+	a->haveBasic = true;
 	const char* basic = game->option ? game->option("a8_basic") : NULL;
-	a->basicOn = a->haveBasic && (basic ? !strcmp(basic, "on") : (disk && a8DiskHasDos(&a->disk[0])) || a->typing);
+	a->basicOn = basic ? !strcmp(basic, "on") : (disk && a8DiskHasBasic(&a->disk[0])) || a->typing;
 	blipInit(&a->blip, a->pal ? 1773447.0 : 1789772.5, ATR_SAMPLE_RATE);
 	makeColors(a);
 	power(a);
@@ -3138,12 +3140,16 @@ static bool loaded(struct A8* s, const struct A8* a) {
 	STATE_BOOL(s->xe);
 	STATE_BOOL(s->pal);
 	STATE_BOOL(s->haveBasic);
-	if (s->computer != a->computer || s->xl != a->xl || s->xe != a->xe || s->pal != a->pal || s->haveBasic != a->haveBasic
-		|| s->cartKind != a->cartKind) {
+	if (s->computer != a->computer || s->xl != a->xl || s->xe != a->xe || s->pal != a->pal || s->cartKind != a->cartKind) {
 		return false;
 	}
 	// The CPU, its stack and the vectors in RAM point into the OS the state was made on
 	if (s->computer && memcmp(s->os, a->os, sizeof(s->os))) {
+		return false;
+	}
+	// Likewise BASIC, while it runs. A state from before one was built in may have none (haveBasic
+	// false), and goes on without.
+	if (s->computer && s->haveBasic && s->basicOn && memcmp(s->basic, a->basic, sizeof(s->basic))) {
 		return false;
 	}
 	// The 5200's BIOS stays the state's: the CPU may be in it, and this console may have the other one

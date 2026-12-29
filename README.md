@@ -63,8 +63,10 @@ Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
   Break, Y the space bar and R Return; the host keyboard is the Atari's (arrows are control with
   `- = + *`, F1 Help, \` the inverse key). The computers start with `ATARIXL.ROM` (or
   `ATARIOSB.ROM` for the 800) from the system folder, and without it with the built-in AltirraOS, which
-  some programs don't run on. A save state only loads with the OS it was made on.
-  BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
+  some programs don't run on. A save state only loads with the OS, and in a BASIC program the BASIC, it was made on.
+  BASIC is on for a disk or tape with a saved BASIC program on it, or as the "Atari 8-Bit BASIC" option
+  says. It is `ATARIBAS.ROM` from the system folder, else the built-in Altirra BASIC, which runs programs
+  faster than Atari's. Games in a folder named `atari800` or `atarixe` go to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
   kept as the save file. For games that only save to drive 1, Disc Control can swap the save disk
   in ("Save disk") and the game's back ("Game disk"). For a game on several disks, load an `.m3u` that
   names one disk on each line, or add disks from the frontend's Disc Control.
@@ -136,4 +138,5 @@ software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen 
 `tools/a26games.py`).
 
 The built-in OS ROMs (`src/a8/altirraos-*.inc`) are AltirraOS 3.49, © 2008-2026 Avery Lee, under an
-all-permissive notice (`LICENSES/AltirraOS.txt`).
+all-permissive notice (`LICENSES/AltirraOS.txt`). The built-in BASIC (`src/a8/altirrabasic.inc`) is his
+Altirra BASIC 1.59, under the same notice (`LICENSES/AltirraBASIC.txt`).

@@ -75,7 +75,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Uses ATARIXL.ROM, or ATARIOSB.ROM for the 800, from the system folder, else the built-in AltirraOS. Applies when a game next starts.",
 		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
-	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies when a game next starts.",
+	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk or tape with a saved BASIC program on it, and off for anything else. Uses ATARIBAS.ROM from the system folder, else the built-in Altirra BASIC, which runs programs faster than Atari's. Applies when a game next starts.",
 		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges with Atari's boot ROM when lynxboot.img is in the system folder. Off, or without the file, arqATR's own starts them. Applies when a game next starts.",
 		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },

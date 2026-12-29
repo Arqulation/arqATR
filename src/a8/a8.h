@@ -298,8 +298,8 @@ bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error,
 void a8DiskFree(struct A8Disk* d);
 // A blank single density disk formatted by DOS 2, to save games on
 bool a8SaveDisk(struct A8Disk* d);
-// A DOS 2 directory on the disk: sector 360's VTOC and a used entry at sector 361
-bool a8DiskHasDos(const struct A8Disk* d);
+// A DOS 2 disk with a saved BASIC program in its directory
+bool a8DiskHasBasic(const struct A8Disk* d);
 // A byte the computer sent (SEROUT), and the command line going low or high (PBCTL's CB2)
 void a8SioSend(struct A8* a, uint8_t byte);
 void a8SioCommandLine(struct A8* a, bool asserted);
