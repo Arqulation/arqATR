@@ -1,0 +1,13 @@
+# Each pull request: the added lines are tidy, the libretro core builds and loads, by Arqulators'
+# check workflow. It only reads, and publishes nothing.
+name: check
+on: pull_request
+permissions:
+  contents: read
+# One at a time for each pull request; a new push stops the check of the last.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    uses: Arqulation/Arqulators/.github/workflows/check.yml@main
