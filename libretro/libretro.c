@@ -5,6 +5,7 @@
 #include "files.h"
 #include "libretro.h"
 #include "options.h"
+#include "osk.h"
 #include "stickdpad.h"
 
 #include <ctype.h>
@@ -91,6 +92,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
 	{ "arq_atr_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick. Paddles, the driving controller and the 5200's stick use it either way.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_atr_osk", "On-Screen Keyboard", NULL, "L3 opens a keyboard over the picture for the 8-bit computers, and a keypad for the 5200 and for a keypad in a 2600 port. The sticks move two highlights and L2 and R2 type; or the D-pad and A. Y holds a key down (Shift, Control), and L3 closes it.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_atr_osk_thumbs", "Two-Thumb Typing", NULL, "How two thumbs type on the on-screen keyboard. Buttons is for a pad without sticks: the D-pad moves the left highlight, A B X Y the right one, and L and R type. L2 deletes and R2 holds a key down.",
+		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
 	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies when a game next starts.",
 		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
 	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies when a game next starts.",
@@ -181,11 +186,14 @@ static void currentVideo(struct AtrVideo* v) {
 	}
 }
 
+// The largest picture of any console's
+enum { PICTURE_WIDTH = 384, PICTURE_HEIGHT = 400 };
+
 static void geometry(struct retro_game_geometry* g, const struct AtrVideo* v) {
 	g->base_width = v->width;
 	g->base_height = v->height;
-	g->max_width = 384;
-	g->max_height = 400;
+	g->max_width = PICTURE_WIDTH;
+	g->max_height = PICTURE_HEIGHT;
 	g->aspect_ratio = (float) v->aspect;
 }
 
@@ -471,6 +479,89 @@ static void applyCheats(void) {
 	}
 }
 
+// The on-screen keyboard's pages: the computers' keyboard, whose keys are POKEY's codes, and the keypads, whose
+// keys are numbered from the first (1 2 3, 4 5 6, 7 8 9, * 0 #). After \n is what a key types with Shift (osk.h).
+enum { OSK_KEY, OSK_SHIFT, OSK_CONTROL, OSK_CONSOLE, OSK_LEFT_PAD, OSK_RIGHT_PAD, OSK_TARGETS };
+static const struct OskKey computerKeys[] = {
+	{ "START", 0, 0, 5, OSK_CONSOLE, 1 }, { "SELECT", 0, 5, 5, OSK_CONSOLE, 2 }, { "OPTION", 0, 10, 5, OSK_CONSOLE, 4 },
+	{ "HELP", 0, 15, 5, OSK_KEY, 0x11 }, { "BREAK", 0, 20, 5, OSK_CONSOLE, 16 }, { "RESET", 0, 25, 6, OSK_CONSOLE, 8 },
+	{ "ESC", 1, 0, 3, OSK_KEY, 0x1C }, { "1\n!", 1, 3, 2, OSK_KEY, 0x1F }, { "2\n\"", 1, 5, 2, OSK_KEY, 0x1E },
+	{ "3\n#", 1, 7, 2, OSK_KEY, 0x1A }, { "4\n$", 1, 9, 2, OSK_KEY, 0x18 }, { "5\n%", 1, 11, 2, OSK_KEY, 0x1D },
+	{ "6\n&", 1, 13, 2, OSK_KEY, 0x1B }, { "7\n'", 1, 15, 2, OSK_KEY, 0x33 }, { "8\n@", 1, 17, 2, OSK_KEY, 0x35 },
+	{ "9\n(", 1, 19, 2, OSK_KEY, 0x30 }, { "0\n)", 1, 21, 2, OSK_KEY, 0x32 }, { "<\nCLR", 1, 23, 2, OSK_KEY, 0x36 },
+	{ ">\nINS", 1, 25, 2, OSK_KEY, 0x37 }, { "BKSP", 1, 27, 4, OSK_KEY, 0x34 },
+	{ "TAB", 2, 0, 3, OSK_KEY, 0x2C }, { "Q", 2, 3, 2, OSK_KEY, 0x2F }, { "W", 2, 5, 2, OSK_KEY, 0x2E },
+	{ "E", 2, 7, 2, OSK_KEY, 0x2A }, { "R", 2, 9, 2, OSK_KEY, 0x28 }, { "T", 2, 11, 2, OSK_KEY, 0x2D },
+	{ "Y", 2, 13, 2, OSK_KEY, 0x2B }, { "U", 2, 15, 2, OSK_KEY, 0x0B }, { "I", 2, 17, 2, OSK_KEY, 0x0D },
+	{ "O", 2, 19, 2, OSK_KEY, 0x08 }, { "P", 2, 21, 2, OSK_KEY, 0x0A }, { "-\n_", 2, 23, 2, OSK_KEY, 0x0E },
+	{ "=\n|", 2, 25, 2, OSK_KEY, 0x0F }, { "RETURN", 2, 27, 4, OSK_KEY, 0x0C },
+	{ "CTRL", 3, 0, 4, OSK_CONTROL, 0 }, { "A", 3, 4, 2, OSK_KEY, 0x3F }, { "S", 3, 6, 2, OSK_KEY, 0x3E },
+	{ "D", 3, 8, 2, OSK_KEY, 0x3A }, { "F", 3, 10, 2, OSK_KEY, 0x38 }, { "G", 3, 12, 2, OSK_KEY, 0x3D },
+	{ "H", 3, 14, 2, OSK_KEY, 0x39 }, { "J", 3, 16, 2, OSK_KEY, 0x01 }, { "K", 3, 18, 2, OSK_KEY, 0x05 },
+	{ "L", 3, 20, 2, OSK_KEY, 0x00 }, { ";\n:", 3, 22, 2, OSK_KEY, 0x02 }, { "+\n\\", 3, 24, 2, OSK_KEY, 0x06 },
+	{ "*\n\3", 3, 26, 2, OSK_KEY, 0x07 }, { "CAPS", 3, 28, 3, OSK_KEY, 0x3C },
+	{ "SHIFT\n\1", 4, 0, 5, OSK_SHIFT, 0 }, { "Z", 4, 5, 2, OSK_KEY, 0x17 }, { "X", 4, 7, 2, OSK_KEY, 0x16 },
+	{ "C", 4, 9, 2, OSK_KEY, 0x12 }, { "V", 4, 11, 2, OSK_KEY, 0x10 }, { "B", 4, 13, 2, OSK_KEY, 0x15 },
+	{ "N", 4, 15, 2, OSK_KEY, 0x23 }, { "M", 4, 17, 2, OSK_KEY, 0x25 }, { ",\n[", 4, 19, 2, OSK_KEY, 0x20 },
+	{ ".\n]", 4, 21, 2, OSK_KEY, 0x22 }, { "/\n?", 4, 23, 2, OSK_KEY, 0x26 }, { "INV", 4, 25, 3, OSK_KEY, 0x27 },
+	{ "SHF\n\1", 4, 28, 3, OSK_SHIFT, 1 },
+	// (The arrows are control with - = + *)
+	{ "SPACE", 5, 0, 19, OSK_KEY, 0x21 }, { "{", 5, 19, 3, OSK_KEY, 0x86 }, { "~", 5, 22, 3, OSK_KEY, 0x8F },
+	{ "^", 5, 25, 3, OSK_KEY, 0x8E }, { "}", 5, 28, 3, OSK_KEY, 0x87 },
+};
+#define KEYPAD(row, target) \
+	{ "1", row, 0, 2, target, 0 }, { "2", row, 2, 2, target, 1 }, { "3", row, 4, 2, target, 2 }, \
+	{ "4", row + 1, 0, 2, target, 3 }, { "5", row + 1, 2, 2, target, 4 }, { "6", row + 1, 4, 2, target, 5 }, \
+	{ "7", row + 2, 0, 2, target, 6 }, { "8", row + 2, 2, 2, target, 7 }, { "9", row + 2, 4, 2, target, 8 }, \
+	{ "*", row + 3, 0, 2, target, 9 }, { "0", row + 3, 2, 2, target, 10 }, { "#", row + 3, 4, 2, target, 11 }
+static const struct OskKey leftPadKeys[] = { KEYPAD(0, OSK_LEFT_PAD) };
+static const struct OskKey rightPadKeys[] = { KEYPAD(0, OSK_RIGHT_PAD) };
+// The 5200's has three more keys above the numbers (bits 12 to 14 as the console has them)
+static const struct OskKey controllerKeys[] = {
+	{ "START", 0, 0, 2, OSK_LEFT_PAD, 12 }, { "PAUSE", 0, 2, 2, OSK_LEFT_PAD, 13 }, { "RESET", 0, 4, 2, OSK_LEFT_PAD, 14 },
+	KEYPAD(1, OSK_LEFT_PAD),
+};
+#undef KEYPAD
+#define PAGE(title, keys, erase, enter) { title, keys, sizeof(keys) / sizeof(*keys), erase, enter }
+static const struct OskPage computerPage = PAGE("KEYBOARD", computerKeys, "BKSP", "RETURN");
+static const struct OskPage leftPadPage = PAGE("LEFT KEYPAD", leftPadKeys, NULL, NULL);
+static const struct OskPage rightPadPage = PAGE("RIGHT KEYPAD", rightPadKeys, NULL, NULL);
+static const struct OskPage controllerPage = PAGE("KEYPAD", controllerKeys, NULL, "START");
+#undef PAGE
+
+// The pages for what is plugged in now
+static void useOsk(void) {
+	const struct OskPage* pages[2];
+	unsigned count = 0;
+	if (console && !optionIs(environ_cb, "arq_atr_osk", "disabled")) {
+		if (core->system == ATR_800) {
+			pages[count++] = &computerPage;
+		} else if (core->system == ATR_5200) {
+			pages[count++] = &controllerPage;
+		} else if (core->system == ATR_2600) {
+			if (core->device(console, 0) == ATR_KEYPAD) {
+				pages[count++] = &leftPadPage;
+			}
+			if (core->device(console, 1) == ATR_KEYPAD) {
+				pages[count++] = &rightPadPage;
+			}
+		}
+	}
+	oskUse(pages, count);
+	oskPadThumbs(optionIs(environ_cb, "arq_atr_osk_thumbs", "buttons"));
+}
+
+// The keys held on it this frame, as bits from each target's first; and the computers' key, with POKEY's code
+static uint32_t oskKeys[OSK_TARGETS];
+static uint16_t oskCode;
+static void pressOsk(const struct OskKey* k) {
+	if (k->target != OSK_KEY) {
+		oskKeys[k->target] |= k->target == OSK_CONSOLE ? k->code : 1u << k->code;
+	} else if (!oskCode) {
+		oskCode = (uint16_t) (0x100 | k->code);
+	}
+}
+
 // What each player's left stick does, as the frontend was last told
 enum StickUse { STICK_NOTHING, STICK_DPAD, STICK_PADDLE, STICK_WHEEL, STICK_ANALOG };
 static enum StickUse stickUse[4];
@@ -550,6 +641,9 @@ static void describeInput(void) {
 					names[stickUse[port]][id] };
 			}
 		}
+	}
+	if (oskHas()) {
+		all[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "On-Screen Keyboard" };
 	}
 	all[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, all);
@@ -825,6 +919,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cheatCount = 0;
 	plugPorts();
 	findStickUse(stickUse);
+	useOsk();
 	describeInput();
 	offerDisks(path);
 	return true;
@@ -839,6 +934,7 @@ void retro_unload_game(void) {
 		core->destroy(console);
 	}
 	console = NULL;
+	oskUse(NULL, 0);
 	free(gameData);
 	gameData = NULL;
 	free(bios);
@@ -852,8 +948,9 @@ unsigned retro_get_region(void) {
 	return console && core->fps(console) < 55 ? RETRO_REGION_PAL : RETRO_REGION_NTSC;
 }
 
+// (Pad 1 is the on-screen keyboard's while that is open)
 static bool button(unsigned port, unsigned id) {
-	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+	return !(port == 0 && oskTakesPad()) && input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
 // True once when the button goes down
@@ -865,7 +962,7 @@ static bool pressed(unsigned port, unsigned id) {
 }
 
 static int16_t axis(unsigned port, unsigned index, unsigned id) {
-	return input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
+	return port == 0 && oskTakesPad() ? 0 : input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
 }
 
 static bool key(unsigned k) {
@@ -874,7 +971,7 @@ static bool key(unsigned k) {
 
 // The D-pad's directions, and the left stick's where it stands for the D-pad
 static uint32_t stick(unsigned port, uint32_t up, uint32_t down, uint32_t left, uint32_t right) {
-	unsigned const held = stickUse[port] == STICK_DPAD ? stickDpadHeld(input_state_cb, port) : 0;
+	unsigned const held = stickUse[port] == STICK_DPAD && !(port == 0 && oskTakesPad()) ? stickDpadHeld(input_state_cb, port) : 0;
 	return (held & 1u << RETRO_DEVICE_ID_JOYPAD_UP || button(port, RETRO_DEVICE_ID_JOYPAD_UP) ? up : 0)
 		| (held & 1u << RETRO_DEVICE_ID_JOYPAD_DOWN || button(port, RETRO_DEVICE_ID_JOYPAD_DOWN) ? down : 0)
 		| (held & 1u << RETRO_DEVICE_ID_JOYPAD_LEFT || button(port, RETRO_DEVICE_ID_JOYPAD_LEFT) ? left : 0)
@@ -934,12 +1031,12 @@ static void read2600(struct AtrInput* in) {
 					int turn = stickX > -4096 && stickX < 4096 ? 0 : stickX / 48;
 					turn += button(player, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? 512 : 0;
 					turn -= button(player, RETRO_DEVICE_ID_JOYPAD_LEFT) ? 512 : 0;
-					turn += input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) * 128;
+					turn += player == 0 && oskTakesPad() ? 0 : input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) * 128;
 					x = paddle[player] + turn;
 					x = x < -32768 ? -32768 : x > 32767 ? 32767 : x;
 					paddle[player] = x;
 				}
-				p->buttons |= input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) ? (i ? FIRE_B : FIRE) : 0;
+				p->buttons |= !(player == 0 && oskTakesPad()) && input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) ? (i ? FIRE_B : FIRE) : 0;
 				if (i) {
 					p->y = x;
 				} else {
@@ -957,7 +1054,7 @@ static void read2600(struct AtrInput* in) {
 			| (button(player, RETRO_DEVICE_ID_JOYPAD_A) ? (d == ATR_GENESIS ? FIRE_B : FIRE) : 0);
 		p->x = d == ATR_DRIVING ? axis(player, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) : 0;
 		if (d == ATR_KEYPAD) {
-			p->buttons |= keypad(keys[port]) * A26_KEY;
+			p->buttons |= (keypad(keys[port]) | oskKeys[port ? OSK_RIGHT_PAD : OSK_LEFT_PAD]) * A26_KEY;
 		}
 		player++;
 	}
@@ -983,7 +1080,8 @@ static void read5200(struct AtrInput* in) {
 			| (button(port, RETRO_DEVICE_ID_JOYPAD_L2) ? 1 << 2 : 0) | (button(port, RETRO_DEVICE_ID_JOYPAD_X) ? 1 << 9 : 0)
 			| (button(port, RETRO_DEVICE_ID_JOYPAD_R2) ? 1 << 10 : 0) | (button(port, RETRO_DEVICE_ID_JOYPAD_Y) ? 1 << 11 : 0);
 		if (port == 0) {
-			k |= keypad(keys);
+			// (The on-screen keypad's bits 12 to 14 are Start, Pause and Reset, as the console's follow its keys)
+			k |= keypad(keys) | oskKeys[OSK_LEFT_PAD];
 			p->buttons |= key(RETROK_F4) ? A52_START : 0;
 			p->buttons |= key(RETROK_F3) ? A52_PAUSE : 0;
 		}
@@ -1038,13 +1136,14 @@ static void read800(struct AtrInput* in) {
 		| (button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || key(RETROK_F3) ? A8C_SELECT : 0)
 		| (button(0, RETRO_DEVICE_ID_JOYPAD_X) || key(RETROK_F2) ? A8C_OPTION : 0)
 		| (button(0, RETRO_DEVICE_ID_JOYPAD_L2) || key(RETROK_F5) ? A8C_RESET : 0)
-		| (key(RETROK_F7) || key(RETROK_PAUSE) ? A8C_BREAK : 0);
+		| (key(RETROK_F7) || key(RETROK_PAUSE) ? A8C_BREAK : 0) | oskKeys[OSK_CONSOLE];
 	uint16_t code = 0;
 	for (size_t i = 0; i < sizeof(atariKeys) / sizeof(atariKeys[0]) && !code; i++) {
 		if (key(atariKeys[i].key)) {
 			code = A8C_KEY_DOWN | atariKeys[i].code;
 		}
 	}
+	code = code ? code : oskCode;
 	// The pad's Y is the space bar and R Return, for games that ask for them
 	if (!code && button(0, RETRO_DEVICE_ID_JOYPAD_Y)) {
 		code = A8C_KEY_DOWN | 0x21;
@@ -1053,8 +1152,8 @@ static void read800(struct AtrInput* in) {
 		code = A8C_KEY_DOWN | 0x0C;
 	}
 	if (code) {
-		code |= key(RETROK_LSHIFT) || key(RETROK_RSHIFT) ? A8C_KEY_SHIFT : 0;
-		code |= key(RETROK_LCTRL) || key(RETROK_RCTRL) ? A8C_KEY_CONTROL : 0;
+		code |= key(RETROK_LSHIFT) || key(RETROK_RSHIFT) || oskKeys[OSK_SHIFT] ? A8C_KEY_SHIFT : 0;
+		code |= key(RETROK_LCTRL) || key(RETROK_RCTRL) || oskKeys[OSK_CONTROL] ? A8C_KEY_CONTROL : 0;
 	}
 	in->key = code;
 }
@@ -1079,9 +1178,17 @@ void retro_run(void) {
 	// Looked at each frame: an option, a device plugged in or a loaded state may change it
 	enum StickUse use[4];
 	findStickUse(use);
-	if (memcmp(use, stickUse, sizeof(use))) {
+	bool const hadOsk = oskHas();
+	useOsk();
+	if (memcmp(use, stickUse, sizeof(use)) || oskHas() != hadOsk) {
 		memcpy(stickUse, use, sizeof(use));
 		describeInput();
+	}
+	memset(oskKeys, 0, sizeof(oskKeys));
+	oskCode = 0;
+	if (oskHas()) {
+		oskUpdate(oskButtons(input_state_cb, 0, input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) != 0));
+		oskForEachDown(pressOsk);
 	}
 	struct AtrInput in;
 	memset(&in, 0, sizeof(in));
@@ -1122,7 +1229,17 @@ void retro_run(void) {
 		lastHeight = v.height;
 		lastAspect = v.aspect;
 	}
-	video_cb(v.pixels, v.width, v.height, (size_t) v.pitch * sizeof(uint32_t));
+	if (oskOpen() && v.width <= PICTURE_WIDTH && v.height <= PICTURE_HEIGHT) {
+		// On a copy, as the console keeps its picture from frame to frame
+		static uint32_t picture[PICTURE_WIDTH * PICTURE_HEIGHT];
+		for (int y = 0; y < v.height; y++) {
+			memcpy(picture + y * v.width, v.pixels + y * v.pitch, (size_t) v.width * sizeof(uint32_t));
+		}
+		oskDraw32(picture, (unsigned) v.width, (unsigned) v.width, (unsigned) v.height);
+		video_cb(picture, v.width, v.height, (size_t) v.width * sizeof(uint32_t));
+	} else {
+		video_cb(v.pixels, v.width, v.height, (size_t) v.pitch * sizeof(uint32_t));
+	}
 
 	int16_t samples[2048 * 2];
 	int count;
@@ -1131,16 +1248,40 @@ void retro_run(void) {
 	}
 }
 
+// The on-screen keyboard's state follows the console's, for the consoles that can have one
+static size_t oskStateSize(void) {
+	return core->system == ATR_2600 || core->system == ATR_5200 || core->system == ATR_800 ? OSK_STATE_SIZE : 0;
+}
+
 size_t retro_serialize_size(void) {
-	return console && core->stateSize ? core->stateSize(console) : 0;
+	return console && core->stateSize ? core->stateSize(console) + oskStateSize() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
-	return console && core->stateSave && size >= core->stateSize(console) && core->stateSave(console, data);
+	if (!console || !core->stateSave || size < retro_serialize_size() || !core->stateSave(console, data)) {
+		return false;
+	}
+	if (oskStateSize()) {
+		oskSave((uint8_t*) data + core->stateSize(console));
+	}
+	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	return console && core->stateLoad && core->stateLoad(console, data, size);
+	if (!console || !core->stateLoad) {
+		return false;
+	}
+	// 1.5 and earlier had no on-screen keyboard: their states end with the console's
+	size_t const osk = oskStateSize();
+	const uint8_t* const tail = osk && size > osk ? (const uint8_t*) data + size - osk : NULL;
+	bool const has = tail && !memcmp(tail, "OSK", 3);
+	if (!core->stateLoad(console, data, has ? size - osk : size)) {
+		return false;
+	}
+	// (The state says what is plugged in)
+	useOsk();
+	oskLoad(has ? tail : NULL, has ? osk : 0);
+	return true;
 }
 
 void retro_cheat_reset(void) {

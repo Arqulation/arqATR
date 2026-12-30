@@ -43,6 +43,7 @@ Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
 | L / R | left / right difficulty A/B | `1` / `2` | left / right difficulty A/B | Option 1 / Option 2 |
 | L2 / R2 | colour / B&W | `3` / `0` | | |
 | R3 | | Reset | | |
+| L3 | on-screen keypad | on-screen keypad | | |
 
 - **2600 colours:** the "2600 Palette" option shows games in Stella's or z26's colours instead.
 - **Left stick:** it presses the D-pad too, on every console and the computers; the "Left Stick as D-Pad"
@@ -56,6 +57,13 @@ Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
   - 2600 left keypad: `1 2 3 / Q W E / A S D / Z X C`.
   - 2600 right keypad: `8 9 0 / I O P / K L ; / , . /`.
   - 5200 keypad: `1`-`0`, with `-` for `*` and `=` for `#`. F4 is Start and F3 is Pause.
+- **On-screen keyboard:** L3 opens the Atari's keyboard over the picture on the 8-bit computers, with
+  Start, Select, Option, Help, Break and Reset along its top; a keypad on the 5200; and one for each
+  2600 port with a keypad in it (L and R change between two). The left and right sticks each move a
+  highlight and L2 and R2 type with them, or the D-pad and A do. Y holds a key down (Shift, Control), X
+  deletes, Start enters and L3 closes it. On a touch screen, tap the keys. For a pad without sticks, set
+  "Two-Thumb Typing" to Buttons: the D-pad and A B X Y move the highlights and L and R type. Player 1's
+  controls go to the keyboard while it is open; the "On-Screen Keyboard" option turns it off.
 - **400/800/XL/XE:** the RetroPads are joysticks 1-4 (B or A to fire). In a cartridge or
   program of 16K or less whose code reads paddles, the left stick is the paddle and the D-pad's left
   and right its trigger; for any other paddle game, turn "Left Stick as D-Pad" off. Start, Select and X
