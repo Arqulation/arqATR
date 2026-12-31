@@ -73,6 +73,11 @@ add_executable(sst tests/sst.c)
 target_include_directories(sst PRIVATE src)
 target_compile_options(sst PRIVATE -Wno-unused-function)
 
+# Random programs in blocks and on the interpreter, side by side (tests/README.md)
+add_executable(cputest tests/cputest.c)
+target_link_libraries(cputest arq_atr)
+target_compile_options(cputest PRIVATE -Wno-unused-function)
+
 # The libretro core, with Arqulators' libretro pieces
 add_library(arq_atr_libretro SHARED libretro/libretro.c)
 target_link_libraries(arq_atr_libretro arq_atr arqulators-libretro)

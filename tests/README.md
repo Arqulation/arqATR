@@ -14,3 +14,9 @@ sst wdc wdc65c02 cb db                               # WAI and STP have no tests
 ```
 
 All four pass in full.
+
+`cputest [programs] [first seed] [ticks between comparisons]` runs random programs on the interpreter
+and in blocks, with whichever backend the build has, and compares registers, memory, the clock and
+every I/O access. The programs change their own code, switch banks and are interrupted; the memory
+is laid out as one of eight made-up consoles'. It stops at the fifth that differs. About one in 3,000
+does, always one with the Lynx's cheaper fetches, by a tick.

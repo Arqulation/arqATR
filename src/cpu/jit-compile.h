@@ -31,6 +31,12 @@ static inline bool jitEndsBlock(const struct Inst* in) {
 	}
 }
 
+// Whether it writes to memory
+static inline bool jitWrites(const struct Inst* in) {
+	return in->kind == K_STORE || in->kind == K_PUSH || in->kind == K_PHP || in->kind == K_JSR
+		|| (in->kind >= K_ASL && in->kind <= K_DEC && in->mode != M_ACC && in->mode != M_IMP);
+}
+
 // Whether the instruction after it may come next (a branch not taken)
 static inline bool jitFallsThrough(const struct Inst* in) {
 	return !jitEndsBlock(in) || (in->kind == K_BRANCH && in->cond != C_ALWAYS);

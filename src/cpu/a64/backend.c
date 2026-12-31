@@ -811,7 +811,8 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		// Run to the deadline on the interpreter, which looks at the console between its accesses
 		aDpImm(e, A_ADDS_IMM | W64, ZR, X_T, (unsigned) in->maxCost);
 		coldStep(c, in, openIn, aBcond(e, C_PL, NULL));
-		c->noCheck = !in->io;
+		// (one that writes may have to stop, when it is to this block)
+		c->noCheck = !in->io && !jitWrites(in);
 	}
 	if (in->kind == K_BRANCH || in->kind == K_JMP) {
 		lastPc(c, in);
@@ -892,6 +893,11 @@ static void emitInst(struct Compiler* c, const struct Inst* in, bool openIn, int
 		flagFrom(e, FLAG_C, 2);
 		aAndBits(e, a, 3, 0, 8);
 		c->nz = a;
+		if (*d && !c->jit->io.cmos) {
+			// The NMOS chip's N and Z aren't the result's in decimal mode, where the interpreter ran it
+			nzToW27(e, c->nz);
+			c->nz = W_NZ;
+		}
 		break;
 	case K_CMP:
 		if (operand(c, in, openIn, &imm)) {

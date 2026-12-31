@@ -438,6 +438,12 @@ static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* i
 		struct Trace other;
 		traceFrom(jit, &other, bytes, pc, 0, branchFlags(in, true));
 		in->takenCost = traceCost(jit, &other, open, &in->takenOpenOut);
+		// Into another page, it first reads from its own, which must be quiet
+		uint16_t const after = (uint16_t) (pc + 2);
+		uint16_t const dummy = (uint16_t) ((after & 0xFF00) | (in->operand & 0xFF));
+		if (((after ^ in->operand) & 0xFF00) && !quiet(jit, dummy, dummy)) {
+			in->kind = K_STEP_JUMP;
+		}
 	}
 	// An operand the game keeps rewriting is read as the instruction runs (a branch's goes to the
 	// interpreter)
@@ -484,8 +490,14 @@ static void decode(const struct Jit* jit, uint16_t pc, bool open, struct Inst* i
 		in->io = in->io && dataLast(in, &cross);
 	}
 	switch (in->kind) {
-	case K_JMP:
 	case K_JSR:
+		// It reads its last byte after it pushed, which may be onto that byte
+		if ((uint16_t) (pc + 2) >> 8 == 1) {
+			in->kind = K_STEP_JUMP;
+		}
+		in->len = 3;
+		break;
+	case K_JMP:
 		in->len = 3;
 		break;
 	case K_RTS:
