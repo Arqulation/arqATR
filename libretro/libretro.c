@@ -96,6 +96,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_atr_osk_thumbs", "Two-Thumb Typing", NULL, "How two thumbs type on the on-screen keyboard. Buttons is for a pad without sticks: the D-pad moves the left highlight, A B X Y the right one, and L and R type. L2 deletes and R2 holds a key down.",
 		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
+	{ "arq_atr_osk_type", "Keyboard Typing Buttons", NULL, "Which buttons type the on-screen keyboard's highlighted keys. Auto is L2 and R2 with sticks, and L and R with two thumbs on the buttons. The other two then do what these did. Applies at once.",
+		NULL, "input", { { "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }, { NULL, NULL } }, "auto" },
+	{ "arq_atr_osk_opacity", "Keyboard Opacity", NULL, "How much of the picture the on-screen keyboard and keypads hide. Applies at once.",
+		NULL, "input", { OSK_OPACITY_VALUES, { NULL, NULL } }, "50" },
+	{ "arq_atr_osk_place", "Keyboard Position", NULL, "Where the on-screen keyboard and keypads are: Top is for what a game shows at the bottom of the picture. Applies at once.",
+		NULL, "input", { { "bottom", "Bottom" }, { "top", "Top" }, { NULL, NULL } }, "bottom" },
 	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies when a game next starts.",
 		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
 	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies when a game next starts.",
@@ -549,6 +555,11 @@ static void useOsk(void) {
 	}
 	oskUse(pages, count);
 	oskPadThumbs(optionIs(environ_cb, "arq_atr_osk_thumbs", "buttons"));
+	oskTypeWith(optionIs(environ_cb, "arq_atr_osk_type", "l_r") ? OSK_TYPE_L_R
+		: optionIs(environ_cb, "arq_atr_osk_type", "l2_r2") ? OSK_TYPE_L2_R2 : OSK_TYPE_AUTO);
+	oskAtTop(optionIs(environ_cb, "arq_atr_osk_place", "top"));
+	const char* const opacity = optionValue(environ_cb, "arq_atr_osk_opacity");
+	oskOpacity(opacity ? (unsigned) atoi(opacity) : 50);
 }
 
 // The keys held on it this frame, as bits from each target's first; and the computers' key, with POKEY's code

@@ -63,7 +63,10 @@ Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
   highlight and L2 and R2 type with them, or the D-pad and A do. Y holds a key down (Shift, Control), X
   deletes, Start enters and L3 closes it. On a touch screen, tap the keys. For a pad without sticks, set
   "Two-Thumb Typing" to Buttons: the D-pad and A B X Y move the highlights and L and R type. Player 1's
-  controls go to the keyboard while it is open; the "On-Screen Keyboard" option turns it off.
+  controls go to the keyboard while it is open; the "On-Screen Keyboard" option turns it off. "Keyboard
+  Opacity" is how much of the picture it hides (half, unless set). "Keyboard Position" puts it at the top; R3,
+  or a tap on the arrow in its corner, moves it to the other end while you play. "Keyboard Typing Buttons"
+  picks L and R or L2 and R2 to type with.
 - **400/800/XL/XE:** the RetroPads are joysticks 1-4 (B or A to fire). In a cartridge or
   program of 16K or less whose code reads paddles, the left stick is the paddle and the D-pad's left
   and right its trigger; for any other paddle game, turn "Left Stick as D-Pad" off. Start, Select and X
