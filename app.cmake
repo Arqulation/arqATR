@@ -16,8 +16,8 @@ set(APP_MIME application/x-atari-2600-rom application/x-atari-7800-rom applicati
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 320 240)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS a26 bin a52 a78 lnx lyx o bll atr atx xfd car rom xex cas zip 7z)
-set(APP_ARCHIVED a26 bin a52 a78 lnx lyx o bll atr atx xfd car rom xex cas)
+set(APP_EXTENSIONS a26 bin a52 a78 lnx lyx o bll atr atx scp xfd car rom xex cas m3u zip 7z)
+set(APP_ARCHIVED a26 bin a52 a78 lnx lyx o bll atr atx scp xfd car rom xex cas)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case). The keys are ROCKNIX's and ES-DE's folders.
 set(APP_SYSTEMS atari2600 atari5200 atari7800 atarilynx atari800)
