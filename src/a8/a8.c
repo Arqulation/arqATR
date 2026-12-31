@@ -3174,7 +3174,21 @@ static size_t stateSize(void* console) {
 }
 
 static bool stateSave(void* console, uint8_t* data) {
-	memcpy(data, console, STATE_SIZE);
+	const struct A8* a = console;
+	memcpy(data, a, STATE_SIZE);
+	// Its pointers, which loading takes from the live console
+	stateClear(data, offsetof(struct A8, rom), sizeof(a->rom), NULL, 0);
+	stateClear(data, offsetof(struct A8, page), sizeof(a->page), NULL, 0);
+	stateClear(data, offsetof(struct A8, tape), sizeof(a->tape), NULL, 0);
+	stateClear(data, offsetof(struct A8, xex), sizeof(a->xex), NULL, 0);
+	for (size_t i = 0; i < sizeof(a->disk) / sizeof(a->disk[0]); i++) {
+		size_t const at = offsetof(struct A8, disk) + i * sizeof(a->disk[0]);
+		stateClear(data, at + offsetof(struct A8Disk, image), sizeof(a->disk[i].image), NULL, 0);
+	}
+	// Of these it looks whether there is one
+	uintptr_t const typing[2] = { a->typing != NULL, a->typingNext != NULL };
+	memcpy(data + offsetof(struct A8, typing), &typing[0], sizeof(typing[0]));
+	memcpy(data + offsetof(struct A8, typingNext), &typing[1], sizeof(typing[1]));
 	return true;
 }
 

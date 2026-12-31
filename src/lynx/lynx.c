@@ -2126,8 +2126,10 @@ static size_t stateSize(void* console) {
 static bool stateSave(void* console, uint8_t* data) {
 	struct Lynx* l = console;
 	memcpy(data, l, STATE_SIZE);
+	stateClear(data, offsetof(struct Lynx, cart), sizeof(l->cart), NULL, 0);
 	if (l->peer) {
 		memcpy(data + STATE_SIZE, l->peer, STATE_SIZE);
+		stateClear(data + STATE_SIZE, offsetof(struct Lynx, cart), sizeof(l->cart), NULL, 0);
 		memcpy(data + 2 * STATE_SIZE, l->peer->pixels, sizeof(l->pixels));
 	}
 	return true;

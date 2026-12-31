@@ -676,6 +676,8 @@ static bool stateSave(void* console, uint8_t* data) {
 	struct StateHole holes[STATE_HOLES];
 	int const count = stateHoles(a, holes);
 	stateKeptSave(data, a, STATE_WHOLE, holes, count);
+	stateClear(data, offsetof(struct A26, cart.rom), sizeof(a->cart.rom), holes, count);
+	stateClear(data, offsetof(struct A26, romCopy), sizeof(a->romCopy), holes, count);
 	return true;
 }
 

@@ -1516,6 +1516,8 @@ static bool stateSave(void* console, uint8_t* data) {
 	struct StateHole holes[STATE_HOLES];
 	int const count = stateHoles(a, holes);
 	stateKeptSave(data, a, STATE_WHOLE, holes, count);
+	stateClear(data, offsetof(struct A78, cart.rom), sizeof(a->cart.rom), holes, count);
+	stateClear(data, offsetof(struct A78, rom), sizeof(a->rom), holes, count);
 	if (a->xm) {
 		memcpy(data + keptSize(a), a->xmRam, 0x20000);
 	}

@@ -66,6 +66,16 @@ static inline void stateKeptSave(uint8_t* state, const void* console, size_t who
 	}
 }
 
+// Clears what a state holds of the struct's bytes at `at`, outside the holes: a pointer, which loading
+// takes from the live console. The same machine then always gives the same state.
+static inline void stateClear(uint8_t* state, size_t at, size_t size, const struct StateHole* holes, int count) {
+	size_t place = at;
+	for (int i = 0; i < count && holes[i].at < at; i++) {
+		place -= holes[i].size;
+	}
+	memset(state + place, 0, size);
+}
+
 // Into a struct whose holes already hold what they should
 static inline void stateKeptLoad(void* console, const uint8_t* state, size_t whole, const struct StateHole* holes,
 	int count) {
