@@ -27,6 +27,16 @@ static bool is5200Cart(const uint8_t* data) {
 	return type == 4 || type == 6 || type == 7 || type == 16 || type == 19 || type == 20 || (type >= 71 && type <= 74);
 }
 
+// Whether a bare image ends as an 8-bit computer's cartridge does at $BFFA: where it runs, a zero,
+// flags (4: it runs), where it starts up. As a 2600's, it would start at an address outside its ROM.
+static bool endsAsComputerCart(const uint8_t* data, size_t size) {
+	if (size < 0x800 || size % 0x400) {
+		return false;
+	}
+	const uint8_t* end = data + size - 6;
+	return !end[2] && !(end[3] & 0x10) && end[5] >> 6 == 2 && (!(end[3] & 4) || end[1] >> 6 == 2);
+}
+
 const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* name) {
 	// What the file says it is comes first: an .a78 or .lnx header
 	if (size >= 128 && !memcmp(data + 1, "ATARI7800", 9)) {
@@ -62,6 +72,9 @@ const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* n
 		if (at && (data[at] & 0x0B) == 3 && data[at] >> 4 >= 4) {
 			return &a78Core;
 		}
+	}
+	if ((hasExtension(name, "bin") || hasExtension(name, "rom")) && endsAsComputerCart(data, size)) {
+		return &a8Core;
 	}
 	if (hasExtension(name, "a26") || hasExtension(name, "bin") || hasExtension(name, "rom")
 		|| hasExtension(name, "elf") || hasExtension(name, "ace") || hasExtension(name, "cdf")) {
