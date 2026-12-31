@@ -9,6 +9,13 @@
 #include <string.h>
 #include <sys/mman.h>
 
+// Whether the backend's blocks are code for the host's CPU, or operations (ops/backend.c)
+#ifdef JIT_OPS
+enum { CODE_EXEC = 0, CODE_NEAR = false };
+#else
+enum { CODE_EXEC = PROT_EXEC, CODE_NEAR = true };
+#endif
+
 // Blocks of 6502 code compiled to the host's: decoding, what each instruction costs, the blocks and
 // their links, and the loop that runs them. The host code comes from the backend.
 
@@ -113,7 +120,7 @@ static void mapLows(struct Jit* jit) {
 	jit->stackLow = pieceLow(jit, 4, &jit->stackHost);
 	if (jit->stackLow < 0x100 && jit->zpLow < 0x100) {
 		intptr_t d = (intptr_t) (jit->stackHost - jit->zpHost);
-		if (d < INT32_MIN / 2 || d > INT32_MAX / 2) {
+		if (CODE_NEAR && (d < INT32_MIN / 2 || d > INT32_MAX / 2)) {
 			// Too far apart for compiled code to reach the stack from the zero page's memory
 			jit->stackLow = 0x100;
 		}
@@ -1360,7 +1367,7 @@ struct Jit* jitCreate(const struct JitConsole* console) {
 	jit->codeMap = calloc(1, 0x10000);
 	jit->smc = calloc(1, 0x10000);
 	jit->lookup = calloc(0x10000, sizeof(void*));
-	jit->code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	jit->code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | CODE_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (!jit->codeMap || !jit->smc || !jit->lookup || jit->code == MAP_FAILED) {
 		if (jit->code == MAP_FAILED) {
 			jit->code = NULL;

@@ -11,7 +11,8 @@ src/atr.h          what a console gives a frontend (struct AtrCore): create, run
 src/atr.c          which console takes a file
 src/cpu/           the 6502 (m6502.inc), included by each console with its own bus, and the
                    recompiler that Balanced and Fast run in its place (jit.c, with a backend for
-                   x86-64 in x64/ and for AArch64 in a64/; nojit.c for other hosts)
+                   x86-64 in x64/, for AArch64 in a64/ and for other hosts in ops/; nojit.c is
+                   for builds with none of them)
 src/common/        what consoles share: the sound resampler (blip), and chips more than one console
                    has (TIA sound, RIOT, POKEY, the SaveKey's EEPROM) once a second console needs them
 src/a26/           Atari 2600: 6507, TIA, RIOT, cartridge boards
@@ -78,6 +79,14 @@ anyway.
 - An access outside the plain RAM, when it is the instruction's last, calls the console's own
   read or write at the tick it happens. Other instructions that reach outside the RAM run on the
   interpreter.
+
+Where the recompiler has no backend (32-bit ARM, or a build with `ARQ_ATR_JIT` off, for systems that
+don't let a program make code), `ops/backend.c` turns the same blocks into prepared operations, which
+one C function runs. It needs no memory that can be run. Each block is made twice: quick operations
+that count no time until the block ends, used when all of it fits before the deadline, and careful
+ones that look at the clock after every instruction. On a Cortex-A55 (32-bit, Fast) a frame takes
+58-66% less time than on the interpreter for the Lynx, 22-32% for the 7800, 12-14% for the 5200 and
+the computers and 6-11% for the 2600. `ARQ_ATR_BLOCKS` off leaves only the interpreter.
 
 The files are laid out as arqGBA's are: `jit.h` is what a console sees, `jit-internal.h` and
 `jit-compile.h` are shared with the backends, and the backends emit with Arqulators' encoders.
