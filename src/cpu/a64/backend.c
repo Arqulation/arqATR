@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cpu/jit-compile.h"
 #include "a64/emit.h"
+#include "codemem.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -46,11 +47,13 @@ static struct {
 } routine;
 
 static void flush(const uint8_t* start, const uint8_t* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
+	codeMemFlush((char*) start, (char*) end);
 }
 
 void backendPatch(uint8_t* site, const void* target) {
+	codeMemWrite();
 	patchBranch(site, target);
+	codeMemRun();
 	flush(site, site + 4);
 }
 
@@ -136,6 +139,7 @@ static void restoreHost(struct Emitter* e, int reason) {
 
 bool backendInit(struct Jit* jit) {
 	struct Emitter e = { jit->codeNext, jit->codeNext, jit->codeEnd };
+	codeMemWrite();
 
 	// int enter(struct Jit* jit, void* entry)
 	routine.enter = e.p;
@@ -251,6 +255,7 @@ bool backendInit(struct Jit* jit) {
 	if (e.p > e.end) {
 		return false;
 	}
+	codeMemRun();
 	flush(jit->codeNext, e.p);
 	jit->codeNext = e.p;
 	return true;
@@ -1163,6 +1168,7 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 	}
 	c->jit = jit;
 	c->block = block;
+	codeMemWrite();
 	c->e = (struct Emitter) { jit->codeNext, jit->codeNext, jit->codeEnd };
 	c->nz = W_NZ;
 	block->entry = c->e.p;
@@ -1215,6 +1221,7 @@ bool backendCompile(struct Jit* jit, struct Block* block, const struct Inst* ins
 		aMovImm64(&c->e, 2, (uint64_t) (uintptr_t) block->entry);
 		aB(&c->e, routine.recheck);
 	}
+	codeMemRun();
 	bool fits = c->e.p <= c->e.end;
 	if (fits) {
 		flush(jit->codeNext, c->e.p);
