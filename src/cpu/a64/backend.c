@@ -252,10 +252,10 @@ bool backendInit(struct Jit* jit) {
 	aPop(&e, 29, 30, 16);
 	aRet(&e);
 
+	codeMemRun();
 	if (e.p > e.end) {
 		return false;
 	}
-	codeMemRun();
 	flush(jit->codeNext, e.p);
 	jit->codeNext = e.p;
 	return true;
