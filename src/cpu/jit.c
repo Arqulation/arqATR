@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cpu/jit-compile.h"
 #include "cpu/trace.h"
+#include "codemem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1367,7 +1368,7 @@ struct Jit* jitCreate(const struct JitConsole* console) {
 	jit->codeMap = calloc(1, 0x10000);
 	jit->smc = calloc(1, 0x10000);
 	jit->lookup = calloc(0x10000, sizeof(void*));
-	jit->code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | CODE_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	jit->code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | CODE_EXEC, CODE_EXEC ? CODEMEM_FLAGS : MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (!jit->codeMap || !jit->smc || !jit->lookup || jit->code == MAP_FAILED) {
 		if (jit->code == MAP_FAILED) {
 			jit->code = NULL;
