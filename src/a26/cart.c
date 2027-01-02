@@ -1038,7 +1038,8 @@ static bool arLoad(struct A26* a, uint8_t load) {
 		image = c->rom;
 	}
 	const uint8_t* header = image + 8192;
-	for (int page = 0; page < header[3]; page++) {
+	// A load holds 32 pages, whatever a damaged header counts
+	for (int page = 0; page < header[3] && page < 32; page++) {
 		int bank = header[16 + page] & 3;
 		int at = header[16 + page] >> 2 & 7;
 		if (bank < 3) {

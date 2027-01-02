@@ -260,6 +260,10 @@ static uint8_t cartRead(struct A78* a, uint16_t address) {
 
 static void superGameBank(struct A78Cart* c, unsigned bank) {
 	unsigned banks = c->size / 0x4000;
+	// An image cut short has no bank to switch to
+	if (banks < (c->romAt4000 ? 2 : 1)) {
+		return;
+	}
 	if (c->romAt4000) {
 		// The nine-bank board: bank 0 sits at $4000 and the switch reaches the other eight
 		bank = bank % (banks - 1) + 1;

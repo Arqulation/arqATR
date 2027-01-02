@@ -187,6 +187,10 @@ int blipRead(struct Blip* b, int16_t* samples, int max) {
 
 void blipLoaded(struct Blip* b, uint64_t factor) {
 	b->factor = factor;
+	// Past the buffer's end there is nothing to read, and the frames to come add to this
+	if (b->offset >> 32 > BLIP_CAPACITY) {
+		b->offset = (uint64_t) BLIP_CAPACITY << 32 | (uint32_t) b->offset;
+	}
 	int const ready = b->offset >> 32 < BLIP_CAPACITY ? (int) (b->offset >> 32) : BLIP_CAPACITY;
 	STATE_WITHIN(b->available, 0, ready);
 	// The samples a sound leaves add up, as blipRead and the taps add them, within 32 bits; a buffer
