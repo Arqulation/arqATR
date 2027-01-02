@@ -3268,6 +3268,9 @@ static bool loaded(struct A8* s, const struct A8* a) {
 		return false;
 	}
 	memcpy(fresh->dma, s->dma, sizeof(s->dma));
+	// (entries past the last free cycle aren't written, so they start as the state has them: else every load
+	// finds a difference and marks the table stale)
+	memcpy(fresh->freeCycle, s->freeCycle, sizeof(s->freeCycle));
 	freeCycles(fresh);
 	if (memcmp(fresh->freeCycle, s->freeCycle, sizeof(s->freeCycle)) || memcmp(fresh->freeUpTo, s->freeUpTo, sizeof(s->freeUpTo))) {
 		s->freeStale = true;
