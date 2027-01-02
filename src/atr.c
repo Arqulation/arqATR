@@ -69,7 +69,10 @@ const struct AtrCore* atrCoreFor(const uint8_t* data, size_t size, const char* n
 	if (hasExtension(name, "bin") && size >= 0x4000 && size % 0x1000 == 0) {
 		size_t at = (data[size - 7] & 0x0B) == 3 && data[size - 7] >> 4 >= 4 ? size - 7
 			: size == 0x20000 ? 0x1E000 - 7 : 0;
-		if (at && (data[at] & 0x0B) == 3 && data[at] >> 4 >= 4) {
+		// A ROM of up to 48K ends at $FFFF, so the signature can't say it starts before there is any: the
+		// 2600's Solaris does, 16K that would start at $4000
+		bool inside = size > 0xC000 || (data[size - 7] >> 4) * 0x1000u >= 0x10000 - size;
+		if (at && inside && (data[at] & 0x0B) == 3 && data[at] >> 4 >= 4) {
 			return &a78Core;
 		}
 	}

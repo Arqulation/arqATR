@@ -282,6 +282,12 @@ static const struct AtrCore* coreFor(const char* path, const uint8_t* data, size
 		*slash = 0;
 	}
 	const struct AtrCore* found = atrCoreFor(data, size, name);
+	// A frontend that unpacks an archive itself may give the archive's own name: with nothing else to
+	// go by, what was in it is told as a bare .bin is
+	const char* dot = strrchr(name, '.');
+	if (!found && dot && pathHas(dot, ".zip")) {
+		found = atrCoreFor(data, size, "game.bin");
+	}
 	// The 8-bit computers' bare cartridges are .bin and .rom too
 	if (found != &a8Core && (pathHas(folder, "atari800") || pathHas(folder, "atarixe") || pathHas(folder, "xegs")
 		|| pathHas(folder, "atari 8") || pathHas(folder, "a800"))) {
